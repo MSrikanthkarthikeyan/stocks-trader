@@ -408,6 +408,10 @@ def v2_portfolio_analyze(payload: PortfolioAnalyzeInput):
     from . import news as news_mod
 
     symbols = [h.symbol.strip().upper() for h in payload.holdings]
+    try:
+        market_cache.hydrate_missing(symbols, max_fetch=12)
+    except Exception:
+        pass
     quote_state = market_cache.get_quotes(symbols)
     qmap = {q["symbol"]: q for q in quote_state.get("quotes", [])}
 
@@ -497,7 +501,8 @@ def v2_portfolio_analyze(payload: PortfolioAnalyzeInput):
             config=types.GenerateContentConfig(
                 system_instruction=(
                     "You are an Indian equity portfolio research analyst. Use only the supplied holding, delayed quote, volume, and news headline data. "
-                    "Never invent prices, news, or missing values; explicitly mention when evidence is missing. "
+                    "Never invent prices, news, historical returns, or missing values; explicitly mention when evidence is missing. "
+                    "Do NOT infer medium-term momentum solely from a single headline; when multi-day historical series are absent, limit horizon to Intraday / Short-Term or Insufficient Data. "
                     "Do NOT use Markdown (*, **, #, backticks). "
                     f"{label_rule} Be concise, factual, and educational — not personalized investment advice."
                 ),
