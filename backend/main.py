@@ -57,13 +57,14 @@ _PUBLIC_ALLOWLIST = (
     "/api/market/tools",
     "/api/v2/market/search",
     "/api/v2/market/quotes",
+    "/api/v2/portfolio/analyze",
     "/api/signals",
     "/api/assistant/ask",
     "/api/analyze",
     "/api/backtest",
 )
 _PUBLIC_ALLOW_PREFIXES = ("/api/market/universe/",)
-_AI_PATHS = {"/api/assistant/ask", "/api/market/refresh", "/api/signals/refresh"}
+_AI_PATHS = {"/api/assistant/ask", "/api/market/refresh", "/api/signals/refresh", "/api/v2/portfolio/analyze"}
 
 
 @app.middleware("http")
@@ -375,6 +376,128 @@ def market_tools():
         except Exception as exc:
             output[name] = {"error": str(exc)}
     return output
+
+
+class PortfolioHoldingCtx(BaseModel):
+    symbol: str = Field(min_length=1, max_length=30)
+    qty: float = Field(gt=0)
+    avg_buy: float = Field(gt=0)
+    ltp: float | None = None
+    change_pct: float | None = None
+    pnl_pct: float | None = None
+    weight_pct: float | None = None
+
+
+class PortfolioAnalyzeInput(BaseModel):
+    holdings: list[PortfolioHoldingCtx] = Field(min_length=1, max_length=25)
+    mode: str = Field(default="public_educational", pattern="^(public_educational|private_research)$")
+
+
+@app.post("/api/v2/portfolio/analyze")
+def v2_portfolio_analyze(payload: PortfolioAnalyzeInput):
+    """Stateless batched Gemini portfolio analysis. Never stores or logs personal records."""
+    api_key = os.getenv("GEMINI_API_KEY", "").strip()
+    if not api_key:
+        raise HTTPException(503, "AI portfolio analysis unavailable: GEMINI_API_KEY not configured on server.")
+
+    symbols = [h.symbol.strip().upper() for h in payload.holdings]
+    quote_state = market_cache.get_quotes(symbols)
+    qmap = {q["symbol"]: q for q in quote_state.get("quotes", [])}
+
+    enriched = []
+    for h in payload.holdings:
+        sym = h.symbol.strip().upper()
+        q = qmap.get(sym, {})
+        ltp = h.ltp if h.ltp is not None else q.get("ltp")
+        pnl_pct = h.pnl_pct
+        if pnl_pct is None and ltp is not None and h.avg_buy > 0:
+            pnl_pct = round((ltp / h.avg_buy - 1) * 100, 2)
+        enriched.append({
+            "symbol": sym,
+            "qty": h.qty,
+            "avg_buy": h.avg_buy,
+            "ltp": ltp,
+            "change_pct": h.change_pct if h.change_pct is not None else q.get("change_pct"),
+            "pnl_pct": pnl_pct,
+            "weight_pct": h.weight_pct,
+        })
+
+    is_private = payload.mode == "private_research"
+    label_rule = (
+        "signal_or_outlook must be one of BUY, SELL, or HOLD."
+        if is_private
+        else "signal_or_outlook must be a non-directional trend/risk label such as Positive Momentum, Neutral / Range-bound, Elevated Volatility, or Insufficient Data. Do NOT output BUY, SELL, or HOLD."
+    )
+
+    try:
+        from google import genai
+        from google.genai import types
+
+        model = os.getenv("GEMINI_MODEL", "gemini-2.5-flash")
+        client = genai.Client(api_key=api_key)
+        schema = {
+            "type": "OBJECT",
+            "properties": {
+                "portfolio_summary": {"type": "STRING"},
+                "holdings": {
+                    "type": "ARRAY",
+                    "items": {
+                        "type": "OBJECT",
+                        "properties": {
+                            "symbol": {"type": "STRING"},
+                            "signal_or_outlook": {"type": "STRING"},
+                            "rationale": {"type": "STRING"},
+                            "risks": {"type": "STRING"},
+                            "horizon": {"type": "STRING"},
+                        },
+                        "required": ["symbol", "signal_or_outlook", "rationale", "risks", "horizon"],
+                    },
+                },
+            },
+            "required": ["portfolio_summary", "holdings"],
+        }
+        response = client.models.generate_content(
+            model=model,
+            contents=json.dumps({"holdings": enriched, "quote_as_of": quote_state.get("as_of")}, ensure_ascii=False),
+            config=types.GenerateContentConfig(
+                system_instruction=(
+                    "You are an Indian equity portfolio research analyst. Use only the supplied holding and delayed quote data. "
+                    "Never invent prices, news, or missing values. Do NOT use Markdown (*, **, #, backticks). "
+                    f"{label_rule} Be concise, factual, and educational — not personalized investment advice."
+                ),
+                response_mime_type="application/json",
+                response_schema=schema,
+                temperature=0.15,
+            ),
+        )
+        raw = json.loads(response.text or "{}")
+    except Exception as exc:
+        raise HTTPException(502, f"AI portfolio analysis failed: {exc}") from exc
+
+    clean_summary = assistant.strip_markdown(str(raw.get("portfolio_summary", "")))
+    out_holdings = []
+    for item in raw.get("holdings", [])[:25]:
+        if not isinstance(item, dict):
+            continue
+        sig = assistant.strip_markdown(str(item.get("signal_or_outlook", "Insufficient Data")))
+        if not is_private and sig.upper() in {"BUY", "SELL", "HOLD"}:
+            sig = "Neutral / Review"
+        out_holdings.append({
+            "symbol": str(item.get("symbol", "")).upper(),
+            "signal_or_outlook": sig,
+            "rationale": assistant.strip_markdown(str(item.get("rationale", ""))),
+            "risks": assistant.strip_markdown(str(item.get("risks", ""))),
+            "horizon": assistant.strip_markdown(str(item.get("horizon", "Short to Medium term"))),
+        })
+
+    return {
+        "portfolio_summary": clean_summary,
+        "holdings": out_holdings,
+        "model": model,
+        "mode": payload.mode,
+        "data_as_of": quote_state.get("as_of") or datetime.now(timezone.utc).isoformat(),
+        "advisory_only": True,
+    }
 
 
 @app.get("/api/market/quotes")

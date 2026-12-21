@@ -248,5 +248,17 @@ class ApiClient {
     }).toList();
   }
 
+  Future<Map<String, dynamic>> analyzePortfolio(
+    List<Map<String, dynamic>> holdings, {
+    required String mode,
+  }) async {
+    return _request(
+      'POST',
+      '/api/v2/portfolio/analyze',
+      body: {'holdings': holdings, 'mode': mode},
+      reqTimeout: const Duration(seconds: 45),
+    );
+  }
+
   void dispose() {}
 }
