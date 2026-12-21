@@ -1,0 +1,26 @@
+# Isolated mobile API gateway Blueprint for Render.
+# Does NOT replace or modify render.yaml (existing private web deployment).
+# Before deploying publicly, verify NSE data rights & SEBI compliance.
+services:
+  - type: web
+    name: tradecore-mobile-api
+    runtime: python
+    plan: free
+    buildCommand: pip install -r requirements.txt
+    startCommand: uvicorn backend.main:app --host 0.0.0.0 --port $PORT
+    healthCheckPath: /api/status
+    envVars:
+      - key: MOBILE_PUBLIC_MODE
+        value: "1"
+      - key: TRADING_DB_PATH
+        value: /tmp/tradecore_public.db
+      - key: RATE_LIMIT_PER_MIN
+        value: "60"
+      - key: AI_RATE_LIMIT_PER_MIN
+        value: "10"
+      - key: FRONTEND_ORIGIN
+        value: ""
+      - key: GEMINI_API_KEY
+        sync: false
+      - key: GEMINI_MODEL
+        value: gemini-2.5-flash

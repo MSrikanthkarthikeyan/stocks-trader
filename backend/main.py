@@ -12,7 +12,10 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
 
-from fastapi import FastAPI, File, HTTPException, UploadFile
+from collections import defaultdict, deque
+import time
+from fastapi import FastAPI, File, HTTPException, Request, UploadFile
+from fastapi.responses import JSONResponse
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import FileResponse
 from fastapi.staticfiles import StaticFiles
@@ -34,6 +37,47 @@ cors_origins = [origin.strip() for origin in os.getenv("FRONTEND_ORIGIN", "").sp
 app.add_middleware(CORSMiddleware, allow_origins=cors_origins or ["*"],
                    allow_methods=["*"], allow_headers=["*"], allow_credentials=False)
 app.mount("/static", StaticFiles(directory=ROOT / "static"), name="static")
+
+MOBILE_PUBLIC_MODE = os.getenv("MOBILE_PUBLIC_MODE", "").strip().lower() in {"1", "true", "yes"}
+_RATE_READ_PER_MIN = int(os.getenv("RATE_LIMIT_PER_MIN", "60"))
+_RATE_AI_PER_MIN = int(os.getenv("AI_RATE_LIMIT_PER_MIN", "10"))
+_RATE_BUCKETS: dict[str, deque[float]] = defaultdict(deque)
+_RATE_LOCK = threading.Lock()
+_PRIVATE_PREFIXES = ("/api/portfolio", "/api/trades", "/api/risk")
+_AI_PATHS = {"/api/assistant/ask", "/api/signals/refresh"}
+
+
+@app.middleware("http")
+async def mobile_public_guard(request: Request, call_next):
+    if not MOBILE_PUBLIC_MODE:
+        return await call_next(request)
+    path = request.url.path
+    if any(path == prefix or path.startswith(prefix + "/") for prefix in _PRIVATE_PREFIXES):
+        return JSONResponse(
+            status_code=403,
+            content={"detail": "Legacy private endpoints are disabled in public mobile gateway mode."},
+        )
+    if path.startswith("/api/"):
+        forwarded = request.headers.get("x-forwarded-for", "")
+        client_ip = (forwarded.split(",")[0].strip() if forwarded else None) or (
+            request.client.host if request.client else "unknown"
+        )
+        is_ai = path in _AI_PATHS
+        limit = _RATE_AI_PER_MIN if is_ai else _RATE_READ_PER_MIN
+        bucket_key = f"{client_ip}:{'ai' if is_ai else 'api'}"
+        now = time.monotonic()
+        with _RATE_LOCK:
+            q = _RATE_BUCKETS[bucket_key]
+            while q and now - q[0] > 60.0:
+                q.popleft()
+            if len(q) >= limit:
+                return JSONResponse(
+                    status_code=429,
+                    headers={"Retry-After": "60"},
+                    content={"detail": "Rate limit exceeded. Please retry shortly."},
+                )
+            q.append(now)
+    return await call_next(request)
 
 
 @app.on_event("startup")
@@ -187,6 +231,8 @@ def json_value(row: sqlite3.Row) -> dict[str, Any]:
 
 @app.get("/")
 def home():
+    if MOBILE_PUBLIC_MODE:
+        return {"service": "TradeCore Mobile API Gateway", "mode": "public", "docs": "/docs"}
     return FileResponse(ROOT / "static" / "index.html")
 
 
@@ -210,6 +256,8 @@ def status():
             "live_recommendations": bool(os.getenv("GEMINI_API_KEY", "").strip() and connected and not quote_state.get("stale") and quote_state.get("quotes") and signal_count),
             "signal_count": signal_count, "as_of": datetime.now(timezone.utc).isoformat(), "market": "India Standard Time",
             "gemini_configured": bool(os.getenv("GEMINI_API_KEY", "").strip()),
+            "mobile_public_mode": MOBILE_PUBLIC_MODE,
+            "legacy_private_routes_disabled": MOBILE_PUBLIC_MODE,
             "quote_cache": {"as_of": quote_state.get("as_of"), "stale": quote_state.get("stale"),
                             "symbols": len(quote_state.get("quotes", [])), "last_error": quote_state.get("last_error")}}
 
