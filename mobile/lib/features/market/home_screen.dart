@@ -7,11 +7,35 @@ import '../../core/theme/app_theme.dart';
 import '../../core/widgets/common_widgets.dart';
 import '../screener/stock_detail_screen.dart';
 
-class HomeScreen extends ConsumerWidget {
+class HomeScreen extends ConsumerStatefulWidget {
   const HomeScreen({super.key});
 
   @override
-  Widget build(BuildContext context, WidgetRef ref) {
+  ConsumerState<HomeScreen> createState() => _HomeScreenState();
+}
+
+class _HomeScreenState extends ConsumerState<HomeScreen> {
+  bool _autoRefreshed = false;
+
+  @override
+  void initState() {
+    super.initState();
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (_autoRefreshed || !mounted) return;
+      _autoRefreshed = true;
+      final prefs = ref.read(appPrefsProvider);
+      final market = ref.read(marketProvider);
+      if (prefs.apiBaseUrl.isNotEmpty &&
+          !market.isDemo &&
+          market.quotes.isEmpty &&
+          !market.loading) {
+        ref.read(marketProvider.notifier).refresh();
+      }
+    });
+  }
+
+  @override
+  Widget build(BuildContext context) {
     final market = ref.watch(marketProvider);
     final summary = ref.watch(portfolioSummaryProvider);
     final prefs = ref.watch(appPrefsProvider);

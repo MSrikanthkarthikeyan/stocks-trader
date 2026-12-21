@@ -289,22 +289,34 @@ class MarketController extends Notifier<MarketState> {
     }
     state = state.copyWith(loading: true, clearError: true);
     try {
-      final status = await api.fetchStatus();
       final quoteRes = await api.fetchQuotes();
+      BackendStatus? status;
       List<MarketQuote> indices = state.indices;
-      try {
-        indices = await api.fetchOverviewIndices();
-      } catch (_) {}
       MarketBreadth? breadth;
-      try {
-        breadth = await api.fetchBreadth();
-      } catch (_) {
-        breadth = MarketBreadth.fromQuotes(
-          quoteRes.quotes,
-          asOf: quoteRes.asOf,
-          stale: quoteRes.stale,
-        );
-      }
+
+      await Future.wait([
+        () async {
+          try {
+            status = await api.fetchStatus();
+          } catch (_) {}
+        }(),
+        () async {
+          try {
+            indices = await api.fetchOverviewIndices();
+          } catch (_) {}
+        }(),
+        () async {
+          try {
+            breadth = await api.fetchBreadth();
+          } catch (_) {}
+        }(),
+      ]);
+
+      breadth ??= MarketBreadth.fromQuotes(
+        quoteRes.quotes,
+        asOf: quoteRes.asOf,
+        stale: quoteRes.stale,
+      );
       final merged = Map<String, MarketQuote>.from(state.isDemo ? {} : state.quotes);
       for (final q in quoteRes.quotes) {
         if (q.symbol.isNotEmpty) merged[q.symbol] = q;
@@ -318,7 +330,7 @@ class MarketController extends Notifier<MarketState> {
         indices: indices,
         quotes: merged,
         breadth: breadth,
-        asOf: quoteRes.asOf ?? status.quoteCacheAsOf,
+        asOf: quoteRes.asOf ?? status?.quoteCacheAsOf,
         stale: quoteRes.stale,
         isDemo: false,
         error: quoteRes.lastError,
@@ -336,6 +348,10 @@ class MarketController extends Notifier<MarketState> {
         stale: true,
         error: 'Failed to refresh market data: $e',
       );
+    } finally {
+      if (state.loading) {
+        state = state.copyWith(loading: false);
+      }
     }
   }
 }

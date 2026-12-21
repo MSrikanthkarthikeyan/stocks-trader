@@ -1,7 +1,6 @@
 import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
-import 'package:http/http.dart' as http;
 import '../models/models.dart';
 
 enum ApiErrorKind {
@@ -24,17 +23,17 @@ class ApiException implements Exception {
   String toString() => message;
 }
 
+/// Lightweight HTTPS API client using dart:io HttpClient directly.
+/// Avoids package:http keep-alive/stream hangs observed against Render/Cloudflare.
 class ApiClient {
   ApiClient({
     required this.baseUrl,
-    http.Client? client,
-    this.timeout = const Duration(seconds: 20),
-  }) : _client = client ?? http.Client();
+    this.timeout = const Duration(seconds: 15),
+  });
 
   final String baseUrl;
-  final http.Client _client;
   final Duration timeout;
-  final Map<String, Future<dynamic>> _inFlight = {};
+  final Map<String, Future<Map<String, dynamic>>> _inFlight = {};
 
   bool get isConfigured => baseUrl.trim().isNotEmpty;
 
@@ -52,74 +51,84 @@ class ApiClient {
 
   Future<Map<String, dynamic>> _getJson(String key, String path, [Map<String, String>? query]) {
     final existing = _inFlight[key];
-    if (existing != null) return existing as Future<Map<String, dynamic>>;
-    final future = _doGetJson(path, query).whenComplete(() => _inFlight.remove(key));
+    if (existing != null) return existing;
+    final future = _request('GET', path, query: query).whenComplete(() {
+      _inFlight.remove(key);
+    });
     _inFlight[key] = future;
     return future;
   }
 
-  Future<Map<String, dynamic>> _doGetJson(String path, [Map<String, String>? query]) async {
+  Future<Map<String, dynamic>> _request(
+    String method,
+    String path, {
+    Map<String, String>? query,
+    Map<String, dynamic>? body,
+    Duration? reqTimeout,
+  }) async {
+    final effectiveTimeout = reqTimeout ?? timeout;
+    final client = HttpClient()..connectionTimeout = effectiveTimeout;
     try {
-      final res = await _client
-          .get(_uri(path, query), headers: const {'Accept': 'application/json'})
-          .timeout(timeout);
-      return _decode(res);
+      final uri = _uri(path, query);
+      final req = await client.openUrl(method, uri).timeout(effectiveTimeout);
+      req.headers.set(HttpHeaders.acceptHeader, 'application/json');
+      req.headers.set(HttpHeaders.connectionHeader, 'close');
+      if (body != null) {
+        req.headers.contentType = ContentType.json;
+        req.add(utf8.encode(jsonEncode(body)));
+      }
+      final res = await req.close().timeout(effectiveTimeout);
+      final text = await res.transform(utf8.decoder).join().timeout(effectiveTimeout);
+      return _decode(res.statusCode, text);
     } on ApiException {
       rethrow;
     } on SocketException {
       throw const ApiException(
         ApiErrorKind.offline,
-        'Cannot reach backend. Check connection or server address.',
+        'Cannot reach backend. Check internet connection or server address.',
+      );
+    } on HandshakeException {
+      throw const ApiException(
+        ApiErrorKind.offline,
+        'Secure TLS connection failed. Check device date/time or network.',
       );
     } on TimeoutException {
       throw const ApiException(
         ApiErrorKind.timeout,
-        'Request timed out. The server may be waking up (cold start).',
+        'Request timed out. The server may be waking up (cold start) — retry in a moment.',
       );
-    } on http.ClientException catch (e) {
+    } on HttpException catch (e) {
       throw ApiException(ApiErrorKind.offline, 'Network error: ${e.message}');
+    } finally {
+      client.close(force: true);
     }
   }
 
-  Future<Map<String, dynamic>> _postJson(String path, Map<String, dynamic> body) async {
-    try {
-      final res = await _client
-          .post(
-            _uri(path),
-            headers: const {'Content-Type': 'application/json', 'Accept': 'application/json'},
-            body: jsonEncode(body),
-          )
-          .timeout(const Duration(seconds: 45));
-      return _decode(res);
-    } on ApiException {
-      rethrow;
-    } on SocketException {
-      throw const ApiException(ApiErrorKind.offline, 'Cannot reach backend.');
-    } on TimeoutException {
-      throw const ApiException(ApiErrorKind.timeout, 'Request timed out.');
-    } on http.ClientException catch (e) {
-      throw ApiException(ApiErrorKind.offline, 'Network error: ${e.message}');
-    }
-  }
-
-  Map<String, dynamic> _decode(http.Response res) {
-    if (res.statusCode == 502 || res.statusCode == 503 || res.statusCode == 504) {
+  Map<String, dynamic> _decode(int statusCode, String body) {
+    if (statusCode == 502 || statusCode == 503 || statusCode == 504) {
       throw ApiException(
         ApiErrorKind.providerUnavailable,
-        'Upstream market/AI provider temporarily unavailable (${res.statusCode}).',
-        statusCode: res.statusCode,
+        'Upstream market/AI provider temporarily unavailable ($statusCode).',
+        statusCode: statusCode,
       );
     }
-    if (res.statusCode >= 400) {
-      String detail = 'Server returned HTTP ${res.statusCode}';
+    if (statusCode == 429) {
+      throw const ApiException(
+        ApiErrorKind.httpError,
+        'Rate limit reached. Please retry in a minute.',
+        statusCode: 429,
+      );
+    }
+    if (statusCode >= 400) {
+      String detail = 'Server returned HTTP $statusCode';
       try {
-        final d = jsonDecode(res.body);
+        final d = jsonDecode(body);
         if (d is Map && d['detail'] != null) detail = d['detail'].toString();
       } catch (_) {}
-      throw ApiException(ApiErrorKind.httpError, detail, statusCode: res.statusCode);
+      throw ApiException(ApiErrorKind.httpError, detail, statusCode: statusCode);
     }
     try {
-      final decoded = jsonDecode(res.body);
+      final decoded = jsonDecode(body);
       if (decoded is Map<String, dynamic>) return decoded;
       throw const ApiException(ApiErrorKind.malformed, 'Unexpected response shape.');
     } on FormatException {
@@ -177,7 +186,12 @@ class ApiClient {
   Future<({String answer, List<String> toolsUsed, String? model})> askAssistant(
     String question,
   ) async {
-    final json = await _postJson('/api/assistant/ask', {'question': question});
+    final json = await _request(
+      'POST',
+      '/api/assistant/ask',
+      body: {'question': question},
+      reqTimeout: const Duration(seconds: 45),
+    );
     return (
       answer: (json['answer'] ?? '').toString(),
       toolsUsed: ((json['tools_used'] as List?) ?? const []).map((e) => e.toString()).toList(),
@@ -185,5 +199,5 @@ class ApiClient {
     );
   }
 
-  void dispose() => _client.close();
+  void dispose() {}
 }
