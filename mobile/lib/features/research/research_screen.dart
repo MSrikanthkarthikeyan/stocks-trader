@@ -214,6 +214,34 @@ class _ResearchScreenState extends ConsumerState<ResearchScreen> {
                   tc: tc,
                 ),
               ),
+
+          if (research.history.isNotEmpty) ...[
+            const SizedBox(height: 18),
+            SectionHeader(
+              title: 'Recent research history',
+              subtitle: 'Saved locally in SQLite v2',
+              actionLabel: 'Clear',
+              onAction: () => ref.read(researchProvider.notifier).clearHistory(),
+            ),
+            const SizedBox(height: 8),
+            for (final item in research.history.take(5))
+              Padding(
+                padding: const EdgeInsets.only(bottom: 8),
+                child: Card(
+                  child: ExpansionTile(
+                    title: Text(item.question, style: context.tt.titleSmall, maxLines: 2, overflow: TextOverflow.ellipsis),
+                    subtitle: Text(Fmt.istDateTime(item.createdAt), style: context.tt.bodySmall),
+                    childrenPadding: const EdgeInsets.fromLTRB(14, 0, 14, 14),
+                    children: [
+                      Align(
+                        alignment: Alignment.centerLeft,
+                        child: SelectableText(item.answer, style: context.tt.bodySmall),
+                      ),
+                    ],
+                  ),
+                ),
+              ),
+          ],
         ],
       ),
     );

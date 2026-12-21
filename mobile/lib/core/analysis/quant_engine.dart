@@ -106,6 +106,15 @@ class QuantEngine {
     return out;
   }
 
+  static double? sma(List<double> values, int period) {
+    if (values.length < period || period <= 0) return null;
+    double sum = 0;
+    for (var i = values.length - period; i < values.length; i++) {
+      sum += values[i];
+    }
+    return sum / period;
+  }
+
   static AnalysisResult analyze(List<Candle> candles) {
     if (candles.isEmpty) throw ArgumentError('At least one candle is required.');
     final c = candles.map((x) => x.close).toList();
@@ -118,6 +127,28 @@ class QuantEngine {
     final e50 = ema(c, 50);
     final e200 = ema(c, 200);
     final r = rsi(c);
+    final s20 = sma(c, 20);
+    final s50 = sma(c, 50);
+
+    // Simple log-return volatility & Sharpe estimate (rf=0, 252 trading bars/yr) when >= 20 bars.
+    double? annualizedVolPct;
+    double? sharpeApprox;
+    if (c.length >= 20) {
+      final rets = <double>[];
+      for (var i = 1; i < c.length; i++) {
+        if (c[i - 1] > 0 && c[i] > 0) rets.add(math.log(c[i] / c[i - 1]));
+      }
+      if (rets.length >= 19) {
+        final meanR = rets.reduce((a, b) => a + b) / rets.length;
+        final varR = rets.map((x) => (x - meanR) * (x - meanR)).reduce((a, b) => a + b) / rets.length;
+        final stdR = math.sqrt(varR);
+        annualizedVolPct = stdR * math.sqrt(252) * 100;
+        if (stdR > 0) {
+          sharpeApprox = (meanR / stdR) * math.sqrt(252);
+        }
+      }
+    }
+    final totalReturnPct = (c.length >= 2 && c.first > 0) ? ((c.last / c.first) - 1) * 100 : null;
 
     double volSum = 0;
     double tpv = 0;
@@ -190,8 +221,11 @@ class QuantEngine {
       ema20: e20.last,
       ema50: e50.last,
       ema200: e200.last,
+      sma20: s20,
+      sma50: s50,
       vwap: vwap,
       rsi14: r.last,
+      rsiSeries: r,
       macd: macd.last,
       macdSignal: macdSignal,
       bbUpper: mean + 2 * std,
@@ -199,6 +233,9 @@ class QuantEngine {
       bbLower: mean - 2 * std,
       atr14: atr,
       relativeVolume: relVol,
+      annualizedVolPct: annualizedVolPct,
+      totalReturnPct: totalReturnPct,
+      sharpeApprox: sharpeApprox,
       support: l.sublist(math.max(0, l.length - 20)).reduce(math.min),
       resistance: h.sublist(math.max(0, h.length - 20)).reduce(math.max),
       trend: trend,

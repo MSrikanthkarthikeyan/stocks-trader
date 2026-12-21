@@ -106,13 +106,26 @@ class PortfolioScreen extends ConsumerWidget {
             const SizedBox(height: 14),
             Card(
               child: Padding(
-                padding: const EdgeInsets.all(14),
+                padding: const EdgeInsets.all(16),
                 child: Column(
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
-                    Text('Allocation', style: context.tt.titleSmall),
-                    const SizedBox(height: 10),
-                    AllocationBar(rows: summary.rows),
+                    Row(
+                      children: [
+                        Text('Asset allocation', style: context.tt.titleSmall),
+                        const Spacer(),
+                        Text(
+                          '${summary.rows.length} holding${summary.rows.length == 1 ? '' : 's'}',
+                          style: context.tt.bodySmall,
+                        ),
+                      ],
+                    ),
+                    const SizedBox(height: 14),
+                    DonutAllocationChart(
+                      rows: summary.rows,
+                      centerLabel: 'Total Value',
+                      centerValue: Fmt.inr(summary.currentValue, masked: masked, whole: true),
+                    ),
                   ],
                 ),
               ),

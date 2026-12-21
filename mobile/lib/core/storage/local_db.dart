@@ -32,7 +32,7 @@ class LocalDb {
   LocalDb._(this._db);
 
   final Database _db;
-  static const int schemaVersion = 1;
+  static const int schemaVersion = 2;
 
   static Future<LocalDb> open() async {
     final dir = await getApplicationDocumentsDirectory();
@@ -106,6 +106,14 @@ class LocalDb {
         PRIMARY KEY(symbol, as_of)
       );
       CREATE INDEX IF NOT EXISTS idx_qsnap_sym_time ON quote_snapshots(symbol, as_of DESC);
+      CREATE TABLE IF NOT EXISTS research_history (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        question TEXT NOT NULL,
+        answer TEXT NOT NULL,
+        tools_json TEXT NOT NULL DEFAULT '[]',
+        model TEXT,
+        created_at TEXT NOT NULL
+      );
     ''');
     _db.execute(
       'INSERT OR REPLACE INTO schema_meta(key, value) VALUES (?, ?)',
@@ -512,6 +520,51 @@ class LocalDb {
     }
   }
 
+  // ---- Research history (v2) ----
+  void addResearchHistory({
+    required String question,
+    required String answer,
+    List<String> toolsUsed = const [],
+    String? model,
+  }) {
+    _db.execute(
+      'INSERT INTO research_history(question, answer, tools_json, model, created_at) VALUES (?, ?, ?, ?, ?)',
+      [
+        question.trim(),
+        answer,
+        jsonEncode(toolsUsed),
+        model,
+        DateTime.now().toUtc().toIso8601String(),
+      ],
+    );
+  }
+
+  List<ResearchHistoryItem> getResearchHistory({int limit = 25}) {
+    final rows = _db.select(
+      'SELECT * FROM research_history ORDER BY id DESC LIMIT ?',
+      [limit],
+    );
+    return rows.map((r) {
+      List<String> tools = const [];
+      try {
+        final raw = jsonDecode((r['tools_json'] as String?) ?? '[]');
+        if (raw is List) tools = raw.map((e) => e.toString()).toList();
+      } catch (_) {}
+      return ResearchHistoryItem(
+        id: r['id'] as int,
+        question: r['question'] as String,
+        answer: r['answer'] as String,
+        toolsUsed: tools,
+        model: r['model'] as String?,
+        createdAt: r['created_at'] as String,
+      );
+    }).toList();
+  }
+
+  void clearResearchHistory() {
+    _db.execute('DELETE FROM research_history');
+  }
+
   void wipeAllLocalData() {
     _db.execute('''
       DELETE FROM holdings;
@@ -519,6 +572,7 @@ class LocalDb {
       DELETE FROM paper_trades;
       DELETE FROM quote_cache;
       DELETE FROM quote_snapshots;
+      DELETE FROM research_history;
       UPDATE risk_settings SET capital = 100000, risk = 1000 WHERE id = 1;
     ''');
   }

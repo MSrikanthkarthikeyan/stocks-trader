@@ -3,11 +3,12 @@ import 'package:material_ui/material_ui.dart';
 class TradeColors {
   TradeColors._();
 
-  // Brand & accents — restrained editorial finance palette
+  // Brand & accents — editorial finance palette (inspired by midnight teal & emerald)
   static const Color accent = Color(0xFF0E7C61);
-  static const Color accentLight = Color(0xFF14A07D);
+  static const Color accentLight = Color(0xFF14C39A);
+  static const Color sandAccent = Color(0xFFF3E7B3);
   static const Color gain = Color(0xFF0E8A5F);
-  static const Color gainDark = Color(0xFF34D399);
+  static const Color gainDark = Color(0xFF2DD4BF);
   static const Color loss = Color(0xFFC0392B);
   static const Color lossDark = Color(0xFFF87171);
   static const Color warning = Color(0xFFB45309);
@@ -23,13 +24,13 @@ class TradeColors {
   static const Color lightInk = Color(0xFF111827);
   static const Color lightMuted = Color(0xFF5B6472);
 
-  // Dark surfaces (deep slate navy/ink)
-  static const Color darkBg = Color(0xFF0B1017);
-  static const Color darkSurface = Color(0xFF131A24);
-  static const Color darkSurfaceAlt = Color(0xFF1B2432);
-  static const Color darkBorder = Color(0xFF263244);
+  // Dark surfaces (deep midnight teal / slate-ink)
+  static const Color darkBg = Color(0xFF091418);
+  static const Color darkSurface = Color(0xFF0F2026);
+  static const Color darkSurfaceAlt = Color(0xFF162B33);
+  static const Color darkBorder = Color(0xFF213A44);
   static const Color darkInk = Color(0xFFF1F5F9);
-  static const Color darkMuted = Color(0xFF94A3B8);
+  static const Color darkMuted = Color(0xFF8EA7B1);
 }
 
 class TradeSemanticColors extends ThemeExtension<TradeSemanticColors> {

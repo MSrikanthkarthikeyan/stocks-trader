@@ -494,6 +494,7 @@ class ResearchState {
     this.lastAnswer,
     this.lastTools = const [],
     this.lastModel,
+    this.history = const [],
   });
 
   final bool loading;
@@ -505,6 +506,7 @@ class ResearchState {
   final String? lastAnswer;
   final List<String> lastTools;
   final String? lastModel;
+  final List<ResearchHistoryItem> history;
 
   ResearchState copyWith({
     bool? loading,
@@ -517,6 +519,7 @@ class ResearchState {
     String? lastAnswer,
     List<String>? lastTools,
     String? lastModel,
+    List<ResearchHistoryItem>? history,
   }) =>
       ResearchState(
         loading: loading ?? this.loading,
@@ -528,12 +531,15 @@ class ResearchState {
         lastAnswer: lastAnswer ?? this.lastAnswer,
         lastTools: lastTools ?? this.lastTools,
         lastModel: lastModel ?? this.lastModel,
+        history: history ?? this.history,
       );
 }
 
 class ResearchController extends Notifier<ResearchState> {
   @override
-  ResearchState build() => const ResearchState();
+  ResearchState build() => ResearchState(
+        history: ref.read(localDbProvider).getResearchHistory(),
+      );
 
   Future<void> loadSignals() async {
     final api = ref.read(apiClientProvider);
@@ -570,15 +576,28 @@ class ResearchController extends Notifier<ResearchState> {
     state = state.copyWith(asking: true, clearError: true);
     try {
       final res = await api.askAssistant(trimmed);
+      final db = ref.read(localDbProvider);
+      db.addResearchHistory(
+        question: trimmed,
+        answer: res.answer,
+        toolsUsed: res.toolsUsed,
+        model: res.model,
+      );
       state = state.copyWith(
         asking: false,
         lastAnswer: res.answer,
         lastTools: res.toolsUsed,
         lastModel: res.model,
+        history: db.getResearchHistory(),
       );
     } on ApiException catch (e) {
       state = state.copyWith(asking: false, error: e.message);
     }
+  }
+
+  void clearHistory() {
+    ref.read(localDbProvider).clearResearchHistory();
+    state = state.copyWith(history: const []);
   }
 }
 

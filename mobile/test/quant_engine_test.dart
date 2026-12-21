@@ -45,6 +45,12 @@ timestamp,open,high,low,close,volume
       expect(res.rsi14, inInclusiveRange(0, 100));
       expect(res.atr14, greaterThan(0));
       expect(res.bbUpper, greaterThanOrEqualTo(res.bbLower));
+      expect(res.sma20, isNotNull);
+      expect(res.sma50, isNotNull);
+      expect(res.rsiSeries.length, candles.length);
+      expect(res.annualizedVolPct, isNotNull);
+      expect(res.totalReturnPct, isNotNull);
+      expect(res.sharpeApprox, isNotNull);
     });
 
     test('backtest produces deterministic equity curve and bounded drawdown', () {

@@ -96,4 +96,20 @@ void main() {
     expect(db.getHoldings().single.symbol, 'HDFCBANK');
     expect(db.getWatchlist(), ['ITC']);
   });
+
+  test('v2 research_history persists and clears independently', () {
+    expect(db.getResearchHistory(), isEmpty);
+    db.addResearchHistory(
+      question: 'Summarize NIFTY 50',
+      answer: 'Delayed index summary.',
+      toolsUsed: const ['cm_get_index_quote'],
+      model: 'gemini-2.5-flash',
+    );
+    final items = db.getResearchHistory();
+    expect(items.length, 1);
+    expect(items.single.question, 'Summarize NIFTY 50');
+    expect(items.single.toolsUsed, ['cm_get_index_quote']);
+    db.clearResearchHistory();
+    expect(db.getResearchHistory(), isEmpty);
+  });
 }

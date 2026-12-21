@@ -139,13 +139,26 @@ class _BacktestScreenState extends ConsumerState<BacktestScreen> {
                     ),
                     const SizedBox(height: 10),
                     CandleChart(candles: _analysis!.candles),
+                    const SizedBox(height: 12),
+                    Row(
+                      children: [
+                        Text('RSI (14)', style: context.tt.labelSmall),
+                        const Spacer(),
+                        Text(
+                          _analysis!.rsi14 != null ? _analysis!.rsi14!.toStringAsFixed(1) : '—',
+                          style: AppTheme.mono(context.tt.bodySmall!.copyWith(fontWeight: FontWeight.w700)),
+                        ),
+                      ],
+                    ),
+                    const SizedBox(height: 4),
+                    RsiChart(values: _analysis!.rsiSeries),
                   ],
                 ),
               ),
             ),
             const SizedBox(height: 12),
 
-            // Indicator grid
+            // Indicator & quantitative risk grid
             GridView.count(
               shrinkWrap: true,
               physics: const NeverScrollableScrollPhysics(),
@@ -154,10 +167,22 @@ class _BacktestScreenState extends ConsumerState<BacktestScreen> {
               crossAxisSpacing: 8,
               childAspectRatio: 1.9,
               children: [
-                MetricTile(label: 'RSI (14)', value: _analysis!.rsi14?.toStringAsFixed(1) ?? '—'),
+                MetricTile(label: 'Total return', value: Fmt.signedPct(_analysis!.totalReturnPct)),
                 MetricTile(label: 'ATR (14)', value: _analysis!.atr14.toStringAsFixed(2)),
                 MetricTile(label: 'EMA 9 / 20', value: '${_analysis!.ema9?.toStringAsFixed(0) ?? '—'} / ${_analysis!.ema20?.toStringAsFixed(0) ?? '—'}'),
                 MetricTile(label: 'VWAP', value: _analysis!.vwap?.toStringAsFixed(2) ?? '—'),
+                MetricTile(
+                  label: 'Ann. volatility',
+                  value: _analysis!.annualizedVolPct != null
+                      ? '${_analysis!.annualizedVolPct!.toStringAsFixed(1)}%'
+                      : '—',
+                ),
+                MetricTile(
+                  label: 'Sharpe (rf=0)',
+                  value: _analysis!.sharpeApprox != null
+                      ? _analysis!.sharpeApprox!.toStringAsFixed(2)
+                      : '—',
+                ),
               ],
             ),
             const SizedBox(height: 16),

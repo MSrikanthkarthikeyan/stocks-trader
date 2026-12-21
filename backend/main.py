@@ -14,6 +14,7 @@ from typing import Any
 
 from collections import defaultdict, deque
 import time
+import uuid
 from fastapi import FastAPI, File, HTTPException, Request, UploadFile
 from fastapi.responses import JSONResponse
 from fastapi.middleware.cors import CORSMiddleware
@@ -43,41 +44,66 @@ _RATE_READ_PER_MIN = int(os.getenv("RATE_LIMIT_PER_MIN", "60"))
 _RATE_AI_PER_MIN = int(os.getenv("AI_RATE_LIMIT_PER_MIN", "10"))
 _RATE_BUCKETS: dict[str, deque[float]] = defaultdict(deque)
 _RATE_LOCK = threading.Lock()
-_PRIVATE_PREFIXES = ("/api/portfolio", "/api/trades", "/api/risk")
-_AI_PATHS = {"/api/assistant/ask", "/api/signals/refresh"}
+_PUBLIC_ALLOWLIST = (
+    "/",
+    "/docs",
+    "/openapi.json",
+    "/redoc",
+    "/api/status",
+    "/api/market/overview",
+    "/api/market/movers",
+    "/api/market/quotes",
+    "/api/market/breadth",
+    "/api/market/tools",
+    "/api/signals",
+    "/api/assistant/ask",
+    "/api/analyze",
+    "/api/backtest",
+)
+_PUBLIC_ALLOW_PREFIXES = ("/api/market/universe/",)
+_AI_PATHS = {"/api/assistant/ask", "/api/market/refresh", "/api/signals/refresh"}
 
 
 @app.middleware("http")
 async def mobile_public_guard(request: Request, call_next):
-    if not MOBILE_PUBLIC_MODE:
-        return await call_next(request)
+    req_id = request.headers.get("x-request-id") or uuid.uuid4().hex[:12]
+    t0 = time.monotonic()
     path = request.url.path
-    if any(path == prefix or path.startswith(prefix + "/") for prefix in _PRIVATE_PREFIXES):
-        return JSONResponse(
-            status_code=403,
-            content={"detail": "Legacy private endpoints are disabled in public mobile gateway mode."},
+    if MOBILE_PUBLIC_MODE:
+        allowed = (
+            path in _PUBLIC_ALLOWLIST
+            or any(path.startswith(pfx) for pfx in _PUBLIC_ALLOW_PREFIXES)
         )
-    if path.startswith("/api/"):
-        forwarded = request.headers.get("x-forwarded-for", "")
-        client_ip = (forwarded.split(",")[0].strip() if forwarded else None) or (
-            request.client.host if request.client else "unknown"
-        )
-        is_ai = path in _AI_PATHS
-        limit = _RATE_AI_PER_MIN if is_ai else _RATE_READ_PER_MIN
-        bucket_key = f"{client_ip}:{'ai' if is_ai else 'api'}"
-        now = time.monotonic()
-        with _RATE_LOCK:
-            q = _RATE_BUCKETS[bucket_key]
-            while q and now - q[0] > 60.0:
-                q.popleft()
-            if len(q) >= limit:
-                return JSONResponse(
-                    status_code=429,
-                    headers={"Retry-After": "60"},
-                    content={"detail": "Rate limit exceeded. Please retry shortly."},
-                )
-            q.append(now)
-    return await call_next(request)
+        if not allowed:
+            return JSONResponse(
+                status_code=403,
+                headers={"X-Request-ID": req_id},
+                content={"detail": "Endpoint disabled in public mobile gateway mode."},
+            )
+        if path.startswith("/api/"):
+            forwarded = request.headers.get("x-forwarded-for", "")
+            client_ip = (forwarded.split(",")[0].strip() if forwarded else None) or (
+                request.client.host if request.client else "unknown"
+            )
+            is_ai = path in _AI_PATHS
+            limit = _RATE_AI_PER_MIN if is_ai else _RATE_READ_PER_MIN
+            bucket_key = f"{client_ip}:{'ai' if is_ai else 'api'}"
+            now = time.monotonic()
+            with _RATE_LOCK:
+                q = _RATE_BUCKETS[bucket_key]
+                while q and now - q[0] > 60.0:
+                    q.popleft()
+                if len(q) >= limit:
+                    return JSONResponse(
+                        status_code=429,
+                        headers={"Retry-After": "60", "X-Request-ID": req_id},
+                        content={"detail": "Rate limit exceeded. Please retry shortly."},
+                    )
+                q.append(now)
+    response = await call_next(request)
+    response.headers["X-Request-ID"] = req_id
+    response.headers["X-Response-Time-Ms"] = str(int((time.monotonic() - t0) * 1000))
+    return response
 
 
 @app.on_event("startup")

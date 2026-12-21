@@ -451,6 +451,24 @@ class Candle {
   final double volume;
 }
 
+class ResearchHistoryItem {
+  const ResearchHistoryItem({
+    required this.id,
+    required this.question,
+    required this.answer,
+    required this.toolsUsed,
+    this.model,
+    required this.createdAt,
+  });
+
+  final int id;
+  final String question;
+  final String answer;
+  final List<String> toolsUsed;
+  final String? model;
+  final String createdAt;
+}
+
 class AnalysisResult {
   const AnalysisResult({
     required this.count,
@@ -460,8 +478,11 @@ class AnalysisResult {
     this.ema20,
     this.ema50,
     this.ema200,
+    this.sma20,
+    this.sma50,
     this.vwap,
     this.rsi14,
+    this.rsiSeries = const [],
     this.macd,
     this.macdSignal,
     required this.bbUpper,
@@ -469,6 +490,9 @@ class AnalysisResult {
     required this.bbLower,
     required this.atr14,
     this.relativeVolume,
+    this.annualizedVolPct,
+    this.totalReturnPct,
+    this.sharpeApprox,
     required this.support,
     required this.resistance,
     required this.trend,
@@ -483,8 +507,11 @@ class AnalysisResult {
   final double? ema20;
   final double? ema50;
   final double? ema200;
+  final double? sma20;
+  final double? sma50;
   final double? vwap;
   final double? rsi14;
+  final List<double?> rsiSeries;
   final double? macd;
   final double? macdSignal;
   final double bbUpper;
@@ -492,6 +519,9 @@ class AnalysisResult {
   final double bbLower;
   final double atr14;
   final double? relativeVolume;
+  final double? annualizedVolPct;
+  final double? totalReturnPct;
+  final double? sharpeApprox;
   final double support;
   final double resistance;
   final String trend;

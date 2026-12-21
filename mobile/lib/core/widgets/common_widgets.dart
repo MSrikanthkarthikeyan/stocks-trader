@@ -358,60 +358,110 @@ class QuoteRow extends StatelessWidget {
   }
 }
 
-/// Accessible simple line chart for snapshot series or equity curve.
-class LineSeriesChart extends StatelessWidget {
+/// Interactive touch-scrub line chart for snapshot series or equity curve.
+class LineSeriesChart extends StatefulWidget {
   const LineSeriesChart({
     super.key,
     required this.values,
     required this.semanticLabel,
     this.color,
     this.height = 160,
+    this.valuePrefix = '₹',
   });
 
   final List<double> values;
   final String semanticLabel;
   final Color? color;
   final double height;
+  final String valuePrefix;
+
+  @override
+  State<LineSeriesChart> createState() => _LineSeriesChartState();
+}
+
+class _LineSeriesChartState extends State<LineSeriesChart> {
+  int? _hoverIdx;
+
+  void _updateHover(Offset local, double width) {
+    if (widget.values.length < 2 || width <= 0) return;
+    final ratio = (local.dx / width).clamp(0.0, 1.0);
+    final idx = (ratio * (widget.values.length - 1)).round();
+    if (_hoverIdx != idx) setState(() => _hoverIdx = idx);
+  }
 
   @override
   Widget build(BuildContext context) {
-    final c = color ?? context.cs.primary;
+    final c = widget.color ?? context.cs.primary;
+    final hasHover = _hoverIdx != null && _hoverIdx! < widget.values.length;
     return Semantics(
-      label: semanticLabel,
-      child: SizedBox(
-        height: height,
-        width: double.infinity,
-        child: values.length < 2
-            ? Center(
-                child: Text(
-                  'Need at least 2 observations to plot.',
-                  style: context.tt.bodySmall,
-                ),
-              )
-            : CustomPaint(
-                painter: _LinePainter(
-                  values: values,
-                  lineColor: c,
-                  gridColor: context.tc.border,
+      label: widget.semanticLabel,
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          if (hasHover)
+            Padding(
+              padding: const EdgeInsets.only(bottom: 4),
+              child: Text(
+                'Point ${_hoverIdx! + 1}/${widget.values.length} · ${widget.valuePrefix}${Fmt.price(widget.values[_hoverIdx!])}',
+                style: AppTheme.mono(
+                  context.tt.bodySmall!.copyWith(
+                    color: c,
+                    fontWeight: FontWeight.w700,
+                  ),
                 ),
               ),
+            ),
+          SizedBox(
+            height: widget.height,
+            width: double.infinity,
+            child: widget.values.length < 2
+                ? Center(
+                    child: Text(
+                      'Need at least 2 observations to plot.',
+                      style: context.tt.bodySmall,
+                    ),
+                  )
+                : LayoutBuilder(
+                    builder: (_, box) => GestureDetector(
+                      onPanDown: (d) => _updateHover(d.localPosition, box.maxWidth),
+                      onPanUpdate: (d) => _updateHover(d.localPosition, box.maxWidth),
+                      onPanEnd: (_) => setState(() => _hoverIdx = null),
+                      onTapUp: (_) => setState(() => _hoverIdx = null),
+                      child: CustomPaint(
+                        painter: _LinePainter(
+                          values: widget.values,
+                          lineColor: c,
+                          gridColor: context.tc.border,
+                          hoverIdx: _hoverIdx,
+                        ),
+                      ),
+                    ),
+                  ),
+          ),
+        ],
       ),
     );
   }
 }
 
 class _LinePainter extends CustomPainter {
-  _LinePainter({required this.values, required this.lineColor, required this.gridColor});
+  _LinePainter({
+    required this.values,
+    required this.lineColor,
+    required this.gridColor,
+    this.hoverIdx,
+  });
   final List<double> values;
   final Color lineColor;
   final Color gridColor;
+  final int? hoverIdx;
 
   @override
   void paint(Canvas canvas, Size size) {
     final minV = values.reduce(math.min);
     final maxV = values.reduce(math.max);
     final span = (maxV - minV) == 0 ? 1.0 : (maxV - minV);
-    final padY = 12.0;
+    const padY = 12.0;
     final h = size.height - padY * 2;
 
     final gridPaint = Paint()
@@ -445,7 +495,7 @@ class _LinePainter extends CustomPainter {
         ..shader = LinearGradient(
           begin: Alignment.topCenter,
           end: Alignment.bottomCenter,
-          colors: [lineColor.withValues(alpha: 0.22), lineColor.withValues(alpha: 0.0)],
+          colors: [lineColor.withValues(alpha: 0.24), lineColor.withValues(alpha: 0.0)],
         ).createShader(Rect.fromLTWH(0, 0, size.width, size.height)),
     );
     canvas.drawPath(
@@ -457,11 +507,257 @@ class _LinePainter extends CustomPainter {
         ..strokeCap = StrokeCap.round
         ..strokeJoin = StrokeJoin.round,
     );
+
+    if (hoverIdx != null && hoverIdx! >= 0 && hoverIdx! < values.length) {
+      final x = (hoverIdx! / (values.length - 1)) * size.width;
+      final y = padY + h - ((values[hoverIdx!] - minV) / span) * h;
+      canvas.drawLine(
+        Offset(x, 0),
+        Offset(x, size.height),
+        Paint()
+          ..color = lineColor.withValues(alpha: 0.45)
+          ..strokeWidth = 1.2,
+      );
+      canvas.drawCircle(Offset(x, y), 6, Paint()..color = lineColor.withValues(alpha: 0.22));
+      canvas.drawCircle(Offset(x, y), 3.6, Paint()..color = lineColor);
+    }
   }
 
   @override
   bool shouldRepaint(covariant _LinePainter old) =>
-      old.values != values || old.lineColor != lineColor;
+      old.values != values || old.lineColor != lineColor || old.hoverIdx != hoverIdx;
+}
+
+/// RSI-14 sub-panel painter with 30 / 70 reference bands.
+class RsiChart extends StatelessWidget {
+  const RsiChart({super.key, required this.values, this.height = 84});
+  final List<double?> values;
+  final double height;
+
+  @override
+  Widget build(BuildContext context) {
+    final slice = values.length > 60 ? values.sublist(values.length - 60) : values;
+    final hasAny = slice.any((v) => v != null);
+    return Semantics(
+      label: 'RSI 14 oscillator chart with 30 and 70 reference bands',
+      child: SizedBox(
+        height: height,
+        width: double.infinity,
+        child: !hasAny
+            ? Center(
+                child: Text('Need >14 bars for RSI-14 series.', style: context.tt.bodySmall),
+              )
+            : CustomPaint(
+                painter: _RsiPainter(
+                  values: slice,
+                  line: context.tc.info,
+                  band: context.tc.border,
+                  overbought: context.tc.loss.withValues(alpha: 0.55),
+                  oversold: context.tc.gain.withValues(alpha: 0.55),
+                ),
+              ),
+      ),
+    );
+  }
+}
+
+class _RsiPainter extends CustomPainter {
+  _RsiPainter({
+    required this.values,
+    required this.line,
+    required this.band,
+    required this.overbought,
+    required this.oversold,
+  });
+
+  final List<double?> values;
+  final Color line;
+  final Color band;
+  final Color overbought;
+  final Color oversold;
+
+  @override
+  void paint(Canvas canvas, Size size) {
+    double yOf(double v) => size.height - (v.clamp(0, 100) / 100) * size.height;
+    canvas.drawLine(Offset(0, yOf(70)), Offset(size.width, yOf(70)), Paint()..color = overbought..strokeWidth = 1);
+    canvas.drawLine(Offset(0, yOf(50)), Offset(size.width, yOf(50)), Paint()..color = band..strokeWidth = 0.8);
+    canvas.drawLine(Offset(0, yOf(30)), Offset(size.width, yOf(30)), Paint()..color = oversold..strokeWidth = 1);
+
+    final path = Path();
+    bool started = false;
+    final step = values.length > 1 ? size.width / (values.length - 1) : size.width;
+    for (var i = 0; i < values.length; i++) {
+      final v = values[i];
+      if (v == null) continue;
+      final pt = Offset(i * step, yOf(v));
+      if (!started) {
+        path.moveTo(pt.dx, pt.dy);
+        started = true;
+      } else {
+        path.lineTo(pt.dx, pt.dy);
+      }
+    }
+    canvas.drawPath(
+      path,
+      Paint()
+        ..color = line
+        ..style = PaintingStyle.stroke
+        ..strokeWidth = 1.8
+        ..strokeJoin = StrokeJoin.round,
+    );
+  }
+
+  @override
+  bool shouldRepaint(covariant _RsiPainter old) => old.values != values;
+}
+
+/// Interactive-style donut ring for portfolio allocation with centered KPI.
+class DonutAllocationChart extends StatelessWidget {
+  const DonutAllocationChart({
+    super.key,
+    required this.rows,
+    required this.centerLabel,
+    required this.centerValue,
+    this.size = 156,
+  });
+
+  final List<HoldingValuation> rows;
+  final String centerLabel;
+  final String centerValue;
+  final double size;
+
+  static const _palette = [
+    Color(0xFF14C39A),
+    Color(0xFFF3E7B3),
+    Color(0xFF38BDF8),
+    Color(0xFFA78BFA),
+    Color(0xFFFB923C),
+    Color(0xFF94A3B8),
+  ];
+
+  @override
+  Widget build(BuildContext context) {
+    final priced = rows.where((r) => (r.weightPct ?? 0) > 0).toList();
+    if (priced.isEmpty) return const SizedBox.shrink();
+    return Column(
+      children: [
+        Center(
+          child: SizedBox(
+            width: size,
+            height: size,
+            child: Stack(
+              alignment: Alignment.center,
+              children: [
+                CustomPaint(
+                  size: Size(size, size),
+                  painter: _DonutPainter(
+                    weights: priced.map((e) => e.weightPct!).toList(),
+                    colors: _palette,
+                    trackColor: context.tc.surfaceAlt,
+                  ),
+                ),
+                Padding(
+                  padding: const EdgeInsets.all(24),
+                  child: Column(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      Text(
+                        centerLabel,
+                        style: context.tt.bodySmall?.copyWith(fontSize: 10.5),
+                        textAlign: TextAlign.center,
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                      ),
+                      const SizedBox(height: 2),
+                      FittedBox(
+                        fit: BoxFit.scaleDown,
+                        child: Text(
+                          centerValue,
+                          style: AppTheme.mono(context.tt.titleMedium!.copyWith(fontWeight: FontWeight.w700)),
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+              ],
+            ),
+          ),
+        ),
+        const SizedBox(height: 14),
+        Wrap(
+          spacing: 12,
+          runSpacing: 6,
+          alignment: WrapAlignment.center,
+          children: [
+            for (var i = 0; i < priced.length && i < 6; i++)
+              Row(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  Container(
+                    width: 8,
+                    height: 8,
+                    decoration: BoxDecoration(
+                      color: _palette[i % _palette.length],
+                      shape: BoxShape.circle,
+                    ),
+                  ),
+                  const SizedBox(width: 5),
+                  Text(
+                    '${priced[i].holding.symbol} ${Fmt.pct(priced[i].weightPct)}',
+                    style: context.tt.bodySmall,
+                  ),
+                ],
+              ),
+          ],
+        ),
+      ],
+    );
+  }
+}
+
+class _DonutPainter extends CustomPainter {
+  _DonutPainter({
+    required this.weights,
+    required this.colors,
+    required this.trackColor,
+  });
+
+  final List<double> weights;
+  final List<Color> colors;
+  final Color trackColor;
+
+  @override
+  void paint(Canvas canvas, Size size) {
+    const stroke = 16.0;
+    final rect = Rect.fromLTWH(stroke / 2, stroke / 2, size.width - stroke, size.height - stroke);
+    canvas.drawArc(
+      rect,
+      0,
+      math.pi * 2,
+      false,
+      Paint()
+        ..color = trackColor
+        ..style = PaintingStyle.stroke
+        ..strokeWidth = stroke,
+    );
+    final total = weights.fold<double>(0, (a, b) => a + b);
+    if (total <= 0) return;
+    double start = -math.pi / 2;
+    const gap = 0.04;
+    for (var i = 0; i < weights.length; i++) {
+      final sweep = (weights[i] / total) * (math.pi * 2);
+      final paint = Paint()
+        ..color = colors[i % colors.length]
+        ..style = PaintingStyle.stroke
+        ..strokeWidth = stroke
+        ..strokeCap = StrokeCap.butt;
+      canvas.drawArc(rect, start + gap / 2, math.max(0.02, sweep - gap), false, paint);
+      start += sweep;
+    }
+  }
+
+  @override
+  bool shouldRepaint(covariant _DonutPainter old) => old.weights != weights;
 }
 
 /// Accessible OHLC candlestick painter for user-uploaded historical CSVs.
