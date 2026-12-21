@@ -400,11 +400,19 @@ def v2_portfolio_analyze(payload: PortfolioAnalyzeInput):
     if not api_key:
         raise HTTPException(503, "AI portfolio analysis unavailable: GEMINI_API_KEY not configured on server.")
 
+    # Never trust client-supplied mode alone in public deployments.
+    allow_private = os.getenv("ALLOW_PRIVATE_RESEARCH", "").strip().lower() in {"1", "true", "yes"}
+    effective_mode = payload.mode if (payload.mode == "private_research" and allow_private and not MOBILE_PUBLIC_MODE) else "public_educational"
+    is_private = effective_mode == "private_research"
+
+    from . import news as news_mod
+
     symbols = [h.symbol.strip().upper() for h in payload.holdings]
     quote_state = market_cache.get_quotes(symbols)
     qmap = {q["symbol"]: q for q in quote_state.get("quotes", [])}
 
     enriched = []
+    evidence_map: dict[str, list[str]] = {}
     for h in payload.holdings:
         sym = h.symbol.strip().upper()
         q = qmap.get(sym, {})
@@ -412,21 +420,48 @@ def v2_portfolio_analyze(payload: PortfolioAnalyzeInput):
         pnl_pct = h.pnl_pct
         if pnl_pct is None and ltp is not None and h.avg_buy > 0:
             pnl_pct = round((ltp / h.avg_buy - 1) * 100, 2)
+        sources: list[str] = []
+        if ltp is not None:
+            sources.append("NSE CM delayed quote")
+        headlines: list[str] = []
+        try:
+            for item in news_mod.headlines(sym)[:2]:
+                title = str(item.get("title", "")).strip()
+                if title:
+                    headlines.append(title[:140])
+            if headlines:
+                sources.append("Google News RSS")
+        except Exception:
+            pass
+        missing_fields = []
+        if ltp is None:
+            missing_fields.append("ltp")
+        if q.get("volume") is None:
+            missing_fields.append("volume")
+        if not headlines:
+            missing_fields.append("recent_news")
+        evidence_map[sym] = sources
         enriched.append({
             "symbol": sym,
             "qty": h.qty,
             "avg_buy": h.avg_buy,
             "ltp": ltp,
+            "open": q.get("open"),
+            "high": q.get("high"),
+            "low": q.get("low"),
+            "prev_close": q.get("prev_close"),
+            "volume": q.get("volume"),
             "change_pct": h.change_pct if h.change_pct is not None else q.get("change_pct"),
             "pnl_pct": pnl_pct,
             "weight_pct": h.weight_pct,
+            "recent_news": headlines,
+            "missing_evidence": missing_fields,
         })
 
-    is_private = payload.mode == "private_research"
     label_rule = (
         "signal_or_outlook must be one of BUY, SELL, or HOLD."
         if is_private
-        else "signal_or_outlook must be a non-directional trend/risk label such as Positive Momentum, Neutral / Range-bound, Elevated Volatility, or Insufficient Data. Do NOT output BUY, SELL, or HOLD."
+        else "signal_or_outlook must be a non-directional trend/risk label such as Positive Momentum, Neutral / Range-bound, Elevated Volatility, Drawdown Watch, or Insufficient Data. Do NOT output BUY, SELL, or HOLD."
     )
 
     try:
@@ -461,8 +496,9 @@ def v2_portfolio_analyze(payload: PortfolioAnalyzeInput):
             contents=json.dumps({"holdings": enriched, "quote_as_of": quote_state.get("as_of")}, ensure_ascii=False),
             config=types.GenerateContentConfig(
                 system_instruction=(
-                    "You are an Indian equity portfolio research analyst. Use only the supplied holding and delayed quote data. "
-                    "Never invent prices, news, or missing values. Do NOT use Markdown (*, **, #, backticks). "
+                    "You are an Indian equity portfolio research analyst. Use only the supplied holding, delayed quote, volume, and news headline data. "
+                    "Never invent prices, news, or missing values; explicitly mention when evidence is missing. "
+                    "Do NOT use Markdown (*, **, #, backticks). "
                     f"{label_rule} Be concise, factual, and educational — not personalized investment advice."
                 ),
                 response_mime_type="application/json",
@@ -479,22 +515,25 @@ def v2_portfolio_analyze(payload: PortfolioAnalyzeInput):
     for item in raw.get("holdings", [])[:25]:
         if not isinstance(item, dict):
             continue
+        sym = str(item.get("symbol", "")).upper()
         sig = assistant.strip_markdown(str(item.get("signal_or_outlook", "Insufficient Data")))
         if not is_private and sig.upper() in {"BUY", "SELL", "HOLD"}:
             sig = "Neutral / Review"
         out_holdings.append({
-            "symbol": str(item.get("symbol", "")).upper(),
+            "symbol": sym,
             "signal_or_outlook": sig,
             "rationale": assistant.strip_markdown(str(item.get("rationale", ""))),
             "risks": assistant.strip_markdown(str(item.get("risks", ""))),
             "horizon": assistant.strip_markdown(str(item.get("horizon", "Short to Medium term"))),
+            "sources": evidence_map.get(sym, []),
         })
 
     return {
         "portfolio_summary": clean_summary,
         "holdings": out_holdings,
         "model": model,
-        "mode": payload.mode,
+        "mode": effective_mode,
+        "server_enforced_mode": effective_mode,
         "data_as_of": quote_state.get("as_of") or datetime.now(timezone.utc).isoformat(),
         "advisory_only": True,
     }

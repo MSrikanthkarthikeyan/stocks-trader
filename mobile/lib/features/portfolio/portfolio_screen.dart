@@ -372,57 +372,191 @@ class PortfolioScreen extends ConsumerWidget {
   }
 }
 
-class _PortfolioIntelligenceSection extends ConsumerWidget {
+class _PortfolioIntelligenceSection extends ConsumerStatefulWidget {
   const _PortfolioIntelligenceSection({required this.summary});
   final PortfolioSummary summary;
 
   @override
-  Widget build(BuildContext context, WidgetRef ref) {
-    final intel = PortfolioIntelligence.evaluate(summary);
+  ConsumerState<_PortfolioIntelligenceSection> createState() =>
+      _PortfolioIntelligenceSectionState();
+}
+
+class _PortfolioIntelligenceSectionState
+    extends ConsumerState<_PortfolioIntelligenceSection> {
+  String? _lastTriggeredFp;
+
+  @override
+  void initState() {
+    super.initState();
+    WidgetsBinding.instance.addPostFrameCallback((_) => _maybeAnalyze());
+  }
+
+  @override
+  void didUpdateWidget(covariant _PortfolioIntelligenceSection oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    final fp = PortfolioAiController.computeFingerprint(widget.summary);
+    if (fp != _lastTriggeredFp) {
+      WidgetsBinding.instance.addPostFrameCallback((_) => _maybeAnalyze());
+    }
+  }
+
+  void _maybeAnalyze() {
+    if (!mounted || widget.summary.rows.isEmpty) return;
+    final fp = PortfolioAiController.computeFingerprint(widget.summary);
+    _lastTriggeredFp = fp;
+    ref.read(portfolioAiProvider.notifier).analyze(widget.summary);
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final intel = PortfolioIntelligence.evaluate(widget.summary);
+    final ai = ref.watch(portfolioAiProvider);
+    final tc = context.tc;
 
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
         SectionHeader(
           title: 'AI Portfolio Intelligence',
-          subtitle: intel.healthLabel,
-          actionLabel: 'Ask AI →',
-          onAction: () => ref.read(navTabProvider.notifier).go(3),
+          subtitle: ai.loading
+              ? 'Generating Gemini research…'
+              : ai.model != null
+                  ? '${ai.model}${ai.isCached ? ' · cached' : ' · live'}'
+                  : 'Deterministic health · ${intel.healthLabel}',
+          actionLabel: ai.loading ? null : 'Re-analyze',
+          onAction: ai.loading
+              ? null
+              : () => ref
+                  .read(portfolioAiProvider.notifier)
+                  .analyze(widget.summary, force: true),
         ),
         const SizedBox(height: 8),
+        if (ai.loading)
+          const Padding(
+            padding: EdgeInsets.only(bottom: 10),
+            child: LinearProgressIndicator(minHeight: 3),
+          ),
+        if (ai.error != null)
+          Padding(
+            padding: const EdgeInsets.only(bottom: 10),
+            child: BannerNotice(
+              title: 'AI analysis status',
+              body: ai.error!,
+              isWarning: true,
+            ),
+          ),
         Card(
           child: Padding(
             padding: const EdgeInsets.all(14),
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
-                Text(intel.headline, style: context.tt.titleSmall),
+                Row(
+                  children: [
+                    Text('Portfolio summary', style: context.tt.titleSmall),
+                    const Spacer(),
+                    FreshnessPill(
+                      label: ai.summary != null
+                          ? (ai.isCached ? 'AI · CACHED' : 'AI · LIVE')
+                          : 'DETERMINISTIC',
+                      isDemo: ai.summary != null && ai.isCached,
+                      isLive: ai.summary != null && !ai.isCached,
+                      isWarning: ai.summary == null,
+                    ),
+                  ],
+                ),
+                const SizedBox(height: 6),
+                Text(
+                  ai.summary ?? intel.headline,
+                  style: context.tt.bodyMedium,
+                ),
                 const SizedBox(height: 4),
                 Text(intel.diversificationNote, style: context.tt.bodySmall),
-                const SizedBox(height: 10),
-                for (final item in intel.insights.take(5)) ...[
-                  const Divider(height: 12),
-                  Row(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
-                      Expanded(
-                        child: Column(
-                          crossAxisAlignment: CrossAxisAlignment.start,
-                          children: [
-                            Text(item.symbol, style: context.tt.titleSmall),
-                            Text(item.summary, style: context.tt.bodySmall),
-                          ],
-                        ),
-                      ),
-                      const SizedBox(width: 8),
-                      FreshnessPill(
-                        label: item.statusLabel.toUpperCase(),
-                        isWarning: item.isWarning,
-                        isLive: !item.isWarning,
-                      ),
-                    ],
-                  ),
+                if (ai.dataAsOf != null) ...[
+                  const SizedBox(height: 4),
+                  Text('Data as of ${Fmt.istDateTime(ai.dataAsOf)}', style: context.tt.bodySmall),
                 ],
+                if (ai.assessments.isNotEmpty) ...[
+                  for (final card in ai.assessments) ...[
+                    const Divider(height: 18),
+                    Row(
+                      children: [
+                        Text(card.symbol, style: context.tt.titleSmall?.copyWith(fontSize: 15)),
+                        const Spacer(),
+                        Container(
+                          padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
+                          decoration: BoxDecoration(
+                            color: tc.info.withValues(alpha: 0.14),
+                            borderRadius: BorderRadius.circular(6),
+                          ),
+                          child: Text(
+                            card.signalOrOutlook,
+                            style: TextStyle(
+                              fontSize: 10.5,
+                              fontWeight: FontWeight.w700,
+                              color: tc.info,
+                            ),
+                          ),
+                        ),
+                      ],
+                    ),
+                    const SizedBox(height: 4),
+                    Text(card.rationale, style: context.tt.bodySmall?.copyWith(fontSize: 12.5)),
+                    const SizedBox(height: 3),
+                    Text(
+                      'Risks: ${card.risks}',
+                      style: context.tt.bodySmall?.copyWith(color: tc.warning),
+                    ),
+                    const SizedBox(height: 4),
+                    Wrap(
+                      spacing: 6,
+                      runSpacing: 4,
+                      children: [
+                        Chip(
+                          label: Text(card.horizon, style: const TextStyle(fontSize: 10)),
+                          visualDensity: VisualDensity.compact,
+                        ),
+                        for (final src in card.sources)
+                          Chip(
+                            label: Text(src, style: const TextStyle(fontSize: 10)),
+                            visualDensity: VisualDensity.compact,
+                          ),
+                      ],
+                    ),
+                  ],
+                ] else ...[
+                  for (final item in intel.insights.take(5)) ...[
+                    const Divider(height: 12),
+                    Row(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Expanded(
+                          child: Column(
+                            crossAxisAlignment: CrossAxisAlignment.start,
+                            children: [
+                              Text(item.symbol, style: context.tt.titleSmall),
+                              Text(item.summary, style: context.tt.bodySmall),
+                            ],
+                          ),
+                        ),
+                        const SizedBox(width: 8),
+                        FreshnessPill(
+                          label: item.statusLabel.toUpperCase(),
+                          isWarning: item.isWarning,
+                          isLive: !item.isWarning,
+                        ),
+                      ],
+                    ),
+                  ],
+                ],
+                const SizedBox(height: 10),
+                Align(
+                  alignment: Alignment.centerRight,
+                  child: TextButton(
+                    onPressed: () => ref.read(navTabProvider.notifier).go(3),
+                    child: const Text('Ask follow-up in Research →'),
+                  ),
+                ),
               ],
             ),
           ),

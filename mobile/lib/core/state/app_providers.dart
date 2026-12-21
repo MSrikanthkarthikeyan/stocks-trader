@@ -665,3 +665,196 @@ class NavTabController extends Notifier<int> {
   int build() => 0;
   void go(int idx) => state = idx;
 }
+
+class AiHoldingAssessment {
+  const AiHoldingAssessment({
+    required this.symbol,
+    required this.signalOrOutlook,
+    required this.rationale,
+    required this.risks,
+    required this.horizon,
+    this.sources = const [],
+  });
+
+  final String symbol;
+  final String signalOrOutlook;
+  final String rationale;
+  final String risks;
+  final String horizon;
+  final List<String> sources;
+
+  factory AiHoldingAssessment.fromJson(Map<String, dynamic> j) => AiHoldingAssessment(
+        symbol: (j['symbol'] ?? '').toString().toUpperCase(),
+        signalOrOutlook: (j['signal_or_outlook'] ?? 'Insufficient Data').toString(),
+        rationale: (j['rationale'] ?? '').toString(),
+        risks: (j['risks'] ?? '').toString(),
+        horizon: (j['horizon'] ?? '').toString(),
+        sources: ((j['sources'] as List?) ?? const []).map((e) => e.toString()).toList(),
+      );
+
+  Map<String, dynamic> toJson() => {
+        'symbol': symbol,
+        'signal_or_outlook': signalOrOutlook,
+        'rationale': rationale,
+        'risks': risks,
+        'horizon': horizon,
+        'sources': sources,
+      };
+}
+
+class PortfolioAiState {
+  const PortfolioAiState({
+    this.loading = false,
+    this.summary,
+    this.assessments = const [],
+    this.model,
+    this.dataAsOf,
+    this.fetchedAt,
+    this.fingerprint,
+    this.error,
+    this.isCached = false,
+  });
+
+  final bool loading;
+  final String? summary;
+  final List<AiHoldingAssessment> assessments;
+  final String? model;
+  final String? dataAsOf;
+  final DateTime? fetchedAt;
+  final String? fingerprint;
+  final String? error;
+  final bool isCached;
+
+  PortfolioAiState copyWith({
+    bool? loading,
+    String? summary,
+    List<AiHoldingAssessment>? assessments,
+    String? model,
+    String? dataAsOf,
+    DateTime? fetchedAt,
+    String? fingerprint,
+    String? error,
+    bool clearError = false,
+    bool? isCached,
+  }) =>
+      PortfolioAiState(
+        loading: loading ?? this.loading,
+        summary: summary ?? this.summary,
+        assessments: assessments ?? this.assessments,
+        model: model ?? this.model,
+        dataAsOf: dataAsOf ?? this.dataAsOf,
+        fetchedAt: fetchedAt ?? this.fetchedAt,
+        fingerprint: fingerprint ?? this.fingerprint,
+        error: clearError ? null : (error ?? this.error),
+        isCached: isCached ?? this.isCached,
+      );
+}
+
+class PortfolioAiController extends Notifier<PortfolioAiState> {
+  static const _prefKey = 'last_portfolio_ai_json';
+  static const _ttl = Duration(minutes: 10);
+
+  @override
+  PortfolioAiState build() {
+    final raw = ref.read(localDbProvider).getPref(_prefKey);
+    if (raw != null && raw.isNotEmpty) {
+      try {
+        final d = jsonDecode(raw) as Map<String, dynamic>;
+        final rawList = (d['holdings'] as List?) ?? const [];
+        return PortfolioAiState(
+          summary: d['portfolio_summary']?.toString(),
+          assessments: rawList
+              .whereType<Map<String, dynamic>>()
+              .map(AiHoldingAssessment.fromJson)
+              .toList(),
+          model: d['model']?.toString(),
+          dataAsOf: d['data_as_of']?.toString(),
+          fetchedAt: DateTime.tryParse((d['fetched_at'] ?? '').toString()),
+          fingerprint: d['fingerprint']?.toString(),
+          isCached: true,
+        );
+      } catch (_) {}
+    }
+    return const PortfolioAiState();
+  }
+
+  static String computeFingerprint(PortfolioSummary summary) {
+    final parts = summary.rows
+        .map((r) =>
+            '${r.holding.symbol}:${r.holding.qty.toStringAsFixed(2)}:${r.holding.avgBuy.toStringAsFixed(2)}:${r.quote?.ltp?.toStringAsFixed(1) ?? 'NA'}')
+        .toList()
+      ..sort();
+    return parts.join('|');
+  }
+
+  Future<void> analyze(PortfolioSummary summary, {bool force = false}) async {
+    if (state.loading || summary.rows.isEmpty) return;
+    final fp = computeFingerprint(summary);
+    final fresh = state.fingerprint == fp &&
+        state.fetchedAt != null &&
+        DateTime.now().toUtc().difference(state.fetchedAt!) < _ttl &&
+        state.assessments.isNotEmpty;
+    if (!force && fresh) return;
+
+    final api = ref.read(apiClientProvider);
+    if (!api.isConfigured) {
+      state = state.copyWith(
+        error: 'Configure an HTTPS backend endpoint in Settings for live Gemini analysis.',
+      );
+      return;
+    }
+
+    final mode = ref.read(appPrefsProvider).policyMode.id;
+    final payload = summary.rows
+        .take(25)
+        .map((r) => {
+              'symbol': r.holding.symbol,
+              'qty': r.holding.qty,
+              'avg_buy': r.holding.avgBuy,
+              'ltp': r.quote?.ltp,
+              'change_pct': r.quote?.changePct,
+              'pnl_pct': r.pnlPct != null ? double.parse(r.pnlPct!.toStringAsFixed(2)) : null,
+              'weight_pct':
+                  r.weightPct != null ? double.parse(r.weightPct!.toStringAsFixed(1)) : null,
+            })
+        .toList();
+
+    state = state.copyWith(loading: true, clearError: true);
+    try {
+      final res = await api.analyzePortfolio(payload, mode: mode);
+      final rawList = (res['holdings'] as List?) ?? const [];
+      final assessments = rawList
+          .whereType<Map<String, dynamic>>()
+          .map(AiHoldingAssessment.fromJson)
+          .toList();
+      final now = DateTime.now().toUtc();
+      final saved = {
+        ...res,
+        'fetched_at': now.toIso8601String(),
+        'fingerprint': fp,
+      };
+      ref.read(localDbProvider).setPref(_prefKey, jsonEncode(saved));
+      state = PortfolioAiState(
+        loading: false,
+        summary: res['portfolio_summary']?.toString(),
+        assessments: assessments,
+        model: res['model']?.toString(),
+        dataAsOf: res['data_as_of']?.toString(),
+        fetchedAt: now,
+        fingerprint: fp,
+        isCached: false,
+      );
+    } on ApiException catch (e) {
+      state = state.copyWith(loading: false, error: e.message, isCached: state.assessments.isNotEmpty);
+    } catch (e) {
+      state = state.copyWith(
+        loading: false,
+        error: 'AI analysis unavailable: $e',
+        isCached: state.assessments.isNotEmpty,
+      );
+    }
+  }
+}
+
+final portfolioAiProvider =
+    NotifierProvider<PortfolioAiController, PortfolioAiState>(PortfolioAiController.new);
