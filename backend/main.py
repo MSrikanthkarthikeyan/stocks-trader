@@ -26,7 +26,8 @@ from .market_cache import cache as market_cache, UNIVERSES
 ROOT = Path(__file__).resolve().parent.parent
 load_dotenv(ROOT / ".env")
 DATA = ROOT / "data"
-DB = DATA / "trading.db"
+DB = Path(os.getenv("TRADING_DB_PATH", str(DATA / "trading.db")))
+DB.parent.mkdir(parents=True, exist_ok=True)
 DATA.mkdir(exist_ok=True)
 app = FastAPI(title="Trading Assistant", version="0.2.0")
 cors_origins = [origin.strip() for origin in os.getenv("FRONTEND_ORIGIN", "").split(",") if origin.strip()]
@@ -37,6 +38,8 @@ app.mount("/static", StaticFiles(directory=ROOT / "static"), name="static")
 
 @app.on_event("startup")
 def start_market_poller() -> None:
+    if os.getenv("DISABLE_WORKERS", "").strip() in {"1", "true", "yes"}:
+        return
     def poll() -> None:
         while True:
             try:

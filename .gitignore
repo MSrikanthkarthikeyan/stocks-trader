@@ -5,3 +5,22 @@ __pycache__/
 data/*.db
 data/*.db-shm
 data/*.db-wal
+
+# Mobile app local build outputs, signing material, and logs
+release/
+mobile/.dart_tool/
+mobile/.flutter-plugins*
+mobile/.packages
+mobile/build/
+mobile/android/.gradle/
+mobile/android/local.properties
+mobile/android/app/debug/
+mobile/android/app/profile/
+mobile/android/app/release/
+mobile/android/key.properties
+*.jks
+*.keystore
+*.p12
+*.apk
+*.aab
+*.log

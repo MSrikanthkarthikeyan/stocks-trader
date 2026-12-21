@@ -104,3 +104,12 @@ Run the focused local checks with `.venv\Scripts\python.exe -m unittest discover
 NSE MCP data is delayed and can be stale, incomplete, or unavailable; this is not a tick feed or order-book service. Nifty universe symbol lists are bundled files and may need maintenance when index membership changes. Individual symbol fallback is capped per poll to keep the public feed load bounded. Portfolio entries, notes, watchlists, quotes snapshots, and paper trades stay in local SQLite. AI requests send the selected quote, analysis and RSS headline text to Gemini; RSS headlines come from Google News.
 
 NSE states its MCP data is for information and learning, not real-time trading, investment advice, or commercial use. Read [NSE's MCP terms and notes](https://www.nseindia.in/nse-mcp). Gemini outputs are model-generated and can be wrong. Verify the exchange data and consult a SEBI-registered professional for investment decisions. No signal is personalized financial advice or an instruction to trade.
+
+## Android Mobile App (`mobile/`)
+
+A standalone Flutter Android companion (`com.northern.tradecore`) lives in `mobile/` and keeps personal holdings, watchlists, paper trades, and CSV backtests in a separate on-device SQLite sandbox without modifying `data/trading.db` or the existing web service.
+
+- Architecture & docs: [`docs/mobile/`](docs/mobile/)
+- Analyze & test: `cd mobile && flutter analyze && flutter test`
+- Build release APK: `cd mobile && flutter build apk --release --dart-define=APP_ENV=production --dart-define=DATA_POLICY_MODE=public_educational`
+- Build release AAB: `cd mobile && flutter build appbundle --release --dart-define=APP_ENV=production --dart-define=DATA_POLICY_MODE=public_educational`
