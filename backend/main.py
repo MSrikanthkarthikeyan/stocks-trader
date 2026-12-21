@@ -346,12 +346,18 @@ def market_movers(kind: str = "gainers"):
 
 class AskInput(BaseModel):
     question: str = Field(min_length=3, max_length=1200)
+    symbol: str | None = Field(default=None, max_length=30)
+    history: list[dict[str, str]] | None = Field(default=None, max_length=6)
 
 
 @app.post("/api/assistant/ask")
 def ask(payload: AskInput):
     try:
-        return assistant.ask_nse(payload.question)
+        return assistant.ask_nse(
+            payload.question,
+            symbol=payload.symbol,
+            history=payload.history,
+        )
     except Exception as exc:
         raise HTTPException(502, str(exc)) from exc
 

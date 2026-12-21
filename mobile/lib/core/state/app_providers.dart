@@ -563,7 +563,7 @@ class ResearchController extends Notifier<ResearchState> {
     }
   }
 
-  Future<void> ask(String question) async {
+  Future<void> ask(String question, {String? symbol}) async {
     final trimmed = question.trim();
     if (trimmed.length < 3) return;
     final api = ref.read(apiClientProvider);
@@ -575,7 +575,15 @@ class ResearchController extends Notifier<ResearchState> {
     }
     state = state.copyWith(asking: true, clearError: true);
     try {
-      final res = await api.askAssistant(trimmed);
+      final recent = state.history.take(2).expand((h) => [
+            {'role': 'user', 'text': h.question},
+            {'role': 'assistant', 'text': h.answer},
+          ]).toList();
+      final res = await api.askAssistant(
+        trimmed,
+        symbol: symbol,
+        history: recent.isEmpty ? null : recent,
+      );
       final db = ref.read(localDbProvider);
       db.addResearchHistory(
         question: trimmed,

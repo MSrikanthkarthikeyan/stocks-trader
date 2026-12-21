@@ -183,17 +183,23 @@ class ApiClient {
     );
   }
 
-  Future<({String answer, List<String> toolsUsed, String? model})> askAssistant(
-    String question,
-  ) async {
+  Future<({String answer, Map<String, dynamic>? structured, List<String> toolsUsed, String? model})> askAssistant(
+    String question, {
+    String? symbol,
+    List<Map<String, String>>? history,
+  }) async {
+    final payload = <String, dynamic>{'question': question};
+    if (symbol != null && symbol.trim().isNotEmpty) payload['symbol'] = symbol.trim().toUpperCase();
+    if (history != null && history.isNotEmpty) payload['history'] = history;
     final json = await _request(
       'POST',
       '/api/assistant/ask',
-      body: {'question': question},
+      body: payload,
       reqTimeout: const Duration(seconds: 45),
     );
     return (
       answer: (json['answer'] ?? '').toString(),
+      structured: json['structured'] is Map<String, dynamic> ? json['structured'] as Map<String, dynamic> : null,
       toolsUsed: ((json['tools_used'] as List?) ?? const []).map((e) => e.toString()).toList(),
       model: json['model']?.toString(),
     );

@@ -3,6 +3,7 @@ import 'package:material_ui/material_ui.dart';
 import 'package:url_launcher/url_launcher.dart';
 import '../../core/config/app_config.dart';
 import '../../core/formatting/formatters.dart';
+import '../../core/formatting/text_cleaner.dart';
 import '../../core/models/models.dart';
 import '../../core/state/app_providers.dart';
 import '../../core/theme/app_theme.dart';
@@ -151,39 +152,11 @@ class _ResearchScreenState extends ConsumerState<ResearchScreen> {
 
           if (research.lastAnswer != null) ...[
             const SizedBox(height: 12),
-            Card(
-              child: Padding(
-                padding: const EdgeInsets.all(14),
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    Row(
-                      children: [
-                        Text('Response', style: context.tt.titleSmall),
-                        const Spacer(),
-                        if (research.lastModel != null)
-                          Text(research.lastModel!, style: context.tt.bodySmall),
-                      ],
-                    ),
-                    const SizedBox(height: 8),
-                    SelectableText(research.lastAnswer!, style: context.tt.bodyMedium),
-                    if (research.lastTools.isNotEmpty) ...[
-                      const SizedBox(height: 10),
-                      Wrap(
-                        spacing: 6,
-                        runSpacing: 4,
-                        children: [
-                          for (final t in research.lastTools)
-                            Chip(
-                              label: Text(t, style: const TextStyle(fontSize: 10.5)),
-                              visualDensity: VisualDensity.compact,
-                            ),
-                        ],
-                      ),
-                    ],
-                  ],
-                ),
-              ),
+            _StructuredAnswerCard(
+              brief: ParsedResearchBrief.fromText(research.lastAnswer!),
+              model: research.lastModel,
+              toolsUsed: research.lastTools,
+              tc: tc,
             ),
           ],
 
@@ -235,7 +208,7 @@ class _ResearchScreenState extends ConsumerState<ResearchScreen> {
                     children: [
                       Align(
                         alignment: Alignment.centerLeft,
-                        child: SelectableText(item.answer, style: context.tt.bodySmall),
+                        child: SelectableText(cleanResearchText(item.answer), style: context.tt.bodySmall),
                       ),
                     ],
                   ),
@@ -243,6 +216,101 @@ class _ResearchScreenState extends ConsumerState<ResearchScreen> {
               ),
           ],
         ],
+      ),
+    );
+  }
+}
+
+class _StructuredAnswerCard extends StatelessWidget {
+  const _StructuredAnswerCard({
+    required this.brief,
+    required this.toolsUsed,
+    required this.tc,
+    this.model,
+  });
+
+  final ParsedResearchBrief brief;
+  final List<String> toolsUsed;
+  final TradeSemanticColors tc;
+  final String? model;
+
+  @override
+  Widget build(BuildContext context) {
+    return Card(
+      child: Padding(
+        padding: const EdgeInsets.all(16),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Row(
+              children: [
+                Text('Executive summary', style: context.tt.titleSmall),
+                const Spacer(),
+                if (model != null) Text(model!, style: context.tt.bodySmall),
+              ],
+            ),
+            const SizedBox(height: 6),
+            SelectableText(brief.summary, style: context.tt.bodyMedium),
+            if (brief.findings.isNotEmpty) ...[
+              const SizedBox(height: 14),
+              Text('KEY FINDINGS', style: context.tt.labelSmall),
+              const SizedBox(height: 6),
+              for (final f in brief.findings)
+                Padding(
+                  padding: const EdgeInsets.only(bottom: 6),
+                  child: Row(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Container(
+                        width: 6,
+                        height: 6,
+                        margin: const EdgeInsets.only(top: 6, right: 8),
+                        decoration: BoxDecoration(color: context.cs.primary, shape: BoxShape.circle),
+                      ),
+                      Expanded(child: SelectableText(f, style: context.tt.bodySmall?.copyWith(fontSize: 13))),
+                    ],
+                  ),
+                ),
+            ],
+            if (brief.risks.isNotEmpty) ...[
+              const SizedBox(height: 12),
+              Container(
+                width: double.infinity,
+                padding: const EdgeInsets.all(10),
+                decoration: BoxDecoration(
+                  color: tc.warning.withValues(alpha: 0.08),
+                  borderRadius: BorderRadius.circular(10),
+                  border: Border.all(color: tc.warning.withValues(alpha: 0.28)),
+                ),
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text('RISKS & LIMITATIONS', style: context.tt.labelSmall?.copyWith(color: tc.warning)),
+                    const SizedBox(height: 4),
+                    for (final r in brief.risks)
+                      Text('• $r', style: context.tt.bodySmall),
+                  ],
+                ),
+              ),
+            ],
+            if (toolsUsed.isNotEmpty) ...[
+              const SizedBox(height: 12),
+              Text('EVIDENCE SOURCES', style: context.tt.labelSmall),
+              const SizedBox(height: 4),
+              Wrap(
+                spacing: 6,
+                runSpacing: 4,
+                children: [
+                  for (final t in toolsUsed.toSet())
+                    Chip(
+                      label: Text(t, style: const TextStyle(fontSize: 10.5)),
+                      visualDensity: VisualDensity.compact,
+                    ),
+                ],
+              ),
+            ],
+          ],
+        ),
       ),
     );
   }
