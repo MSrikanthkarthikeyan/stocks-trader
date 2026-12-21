@@ -604,7 +604,11 @@ class ResearchController extends Notifier<ResearchState> {
     }
   }
 
-  Future<void> ask(String question, {String? symbol}) async {
+  Future<void> ask(
+    String question, {
+    String? symbol,
+    Map<String, dynamic>? portfolioContext,
+  }) async {
     final trimmed = question.trim();
     if (trimmed.length < 3) return;
     final api = ref.read(apiClientProvider);
@@ -624,6 +628,7 @@ class ResearchController extends Notifier<ResearchState> {
         trimmed,
         symbol: symbol,
         history: recent.isEmpty ? null : recent,
+        portfolioContext: portfolioContext,
       );
       final db = ref.read(localDbProvider);
       db.addResearchHistory(

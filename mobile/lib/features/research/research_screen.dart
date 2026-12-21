@@ -1,6 +1,7 @@
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:url_launcher/url_launcher.dart';
+import '../../core/analysis/portfolio_intelligence.dart';
 import '../../core/config/app_config.dart';
 import '../../core/formatting/formatters.dart';
 import '../../core/formatting/text_cleaner.dart';
@@ -18,6 +19,7 @@ class ResearchScreen extends ConsumerStatefulWidget {
 
 class _ResearchScreenState extends ConsumerState<ResearchScreen> {
   final _qCtrl = TextEditingController();
+  bool _includePortfolio = true;
 
   @override
   void dispose() {
@@ -109,15 +111,25 @@ class _ResearchScreenState extends ConsumerState<ResearchScreen> {
                     runSpacing: 6,
                     children: [
                       for (final prompt in const [
+                        'Analyze my portfolio',
+                        'Which holdings drag my returns?',
                         'Summarize NIFTY 50 today',
-                        'Explain EMA 9/20 crossover',
-                        'What drives RSI-14?',
+                        'How diversified is my portfolio?',
                       ])
                         ActionChip(
                           label: Text(prompt, style: const TextStyle(fontSize: 12)),
                           onPressed: () => setState(() => _qCtrl.text = prompt),
                         ),
                     ],
+                  ),
+                  const SizedBox(height: 6),
+                  SwitchListTile(
+                    contentPadding: EdgeInsets.zero,
+                    dense: true,
+                    title: Text('Include local portfolio context', style: context.tt.bodySmall?.copyWith(fontWeight: FontWeight.w600)),
+                    subtitle: Text('Sent read-only with this query only (never stored on server).', style: context.tt.bodySmall?.copyWith(fontSize: 11)),
+                    value: _includePortfolio,
+                    onChanged: (v) => setState(() => _includePortfolio = v),
                   ),
                   const SizedBox(height: 10),
                   TextField(
@@ -134,7 +146,16 @@ class _ResearchScreenState extends ConsumerState<ResearchScreen> {
                     child: FilledButton.icon(
                       onPressed: research.asking
                           ? null
-                          : () => ref.read(researchProvider.notifier).ask(_qCtrl.text),
+                          : () {
+                              final summary = ref.read(portfolioSummaryProvider);
+                              final ctx = (_includePortfolio && summary.rows.isNotEmpty)
+                                  ? PortfolioIntelligence.toAiContext(summary)
+                                  : null;
+                              ref.read(researchProvider.notifier).ask(
+                                    _qCtrl.text,
+                                    portfolioContext: ctx,
+                                  );
+                            },
                       icon: research.asking
                           ? const SizedBox(
                               width: 16,

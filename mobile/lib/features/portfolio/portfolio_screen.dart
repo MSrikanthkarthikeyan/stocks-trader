@@ -1,5 +1,6 @@
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:material_ui/material_ui.dart';
+import '../../core/analysis/portfolio_intelligence.dart';
 import '../../core/formatting/formatters.dart';
 import '../../core/models/models.dart';
 import '../../core/state/app_providers.dart';
@@ -130,6 +131,11 @@ class PortfolioScreen extends ConsumerWidget {
                 ),
               ),
             ),
+          ],
+
+          if (summary.rows.isNotEmpty) ...[
+            const SizedBox(height: 18),
+            _PortfolioIntelligenceSection(summary: summary),
           ],
 
           const SizedBox(height: 18),
@@ -362,6 +368,66 @@ class PortfolioScreen extends ConsumerWidget {
           ),
         ],
       ),
+    );
+  }
+}
+
+class _PortfolioIntelligenceSection extends ConsumerWidget {
+  const _PortfolioIntelligenceSection({required this.summary});
+  final PortfolioSummary summary;
+
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    final intel = PortfolioIntelligence.evaluate(summary);
+
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        SectionHeader(
+          title: 'AI Portfolio Intelligence',
+          subtitle: intel.healthLabel,
+          actionLabel: 'Ask AI →',
+          onAction: () => ref.read(navTabProvider.notifier).go(3),
+        ),
+        const SizedBox(height: 8),
+        Card(
+          child: Padding(
+            padding: const EdgeInsets.all(14),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text(intel.headline, style: context.tt.titleSmall),
+                const SizedBox(height: 4),
+                Text(intel.diversificationNote, style: context.tt.bodySmall),
+                const SizedBox(height: 10),
+                for (final item in intel.insights.take(5)) ...[
+                  const Divider(height: 12),
+                  Row(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Expanded(
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            Text(item.symbol, style: context.tt.titleSmall),
+                            Text(item.summary, style: context.tt.bodySmall),
+                          ],
+                        ),
+                      ),
+                      const SizedBox(width: 8),
+                      FreshnessPill(
+                        label: item.statusLabel.toUpperCase(),
+                        isWarning: item.isWarning,
+                        isLive: !item.isWarning,
+                      ),
+                    ],
+                  ),
+                ],
+              ],
+            ),
+          ),
+        ),
+      ],
     );
   }
 }

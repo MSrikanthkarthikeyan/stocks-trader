@@ -187,10 +187,12 @@ class ApiClient {
     String question, {
     String? symbol,
     List<Map<String, String>>? history,
+    Map<String, dynamic>? portfolioContext,
   }) async {
     final payload = <String, dynamic>{'question': question};
     if (symbol != null && symbol.trim().isNotEmpty) payload['symbol'] = symbol.trim().toUpperCase();
     if (history != null && history.isNotEmpty) payload['history'] = history;
+    if (portfolioContext != null) payload['portfolio_context'] = portfolioContext;
     final json = await _request(
       'POST',
       '/api/assistant/ask',
