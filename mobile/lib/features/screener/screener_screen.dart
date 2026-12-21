@@ -1,13 +1,13 @@
+import 'dart:async';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:material_ui/material_ui.dart';
-import '../../core/formatting/formatters.dart';
 import '../../core/models/models.dart';
 import '../../core/state/app_providers.dart';
 import '../../core/theme/app_theme.dart';
 import '../../core/widgets/common_widgets.dart';
 import 'stock_detail_screen.dart';
 
-enum _ScreenTab { nifty50, nifty100, watchlist, gainers, losers, active }
+enum _ScreenTab { nifty50, nifty100, watchlist, gainers, losers, active, all }
 
 enum _SortKey { symbol, price, changePct, volume }
 
@@ -23,12 +23,82 @@ class _ScreenerScreenState extends ConsumerState<ScreenerScreen> {
   _SortKey _sort = _SortKey.changePct;
   bool _desc = true;
   String _query = '';
+  bool _searchingRemote = false;
+  int _searchSeq = 0;
+  Timer? _debounce;
+  List<({String symbol, String name, MarketQuote? quote})>? _remoteResults;
   final _searchCtrl = TextEditingController();
 
   @override
+  void initState() {
+    super.initState();
+    WidgetsBinding.instance.addPostFrameCallback((_) => _hydrateCurrentTab());
+  }
+
+  @override
   void dispose() {
+    _debounce?.cancel();
     _searchCtrl.dispose();
     super.dispose();
+  }
+
+  void _onSearchChanged(String raw) {
+    setState(() => _query = raw);
+    _debounce?.cancel();
+    final trimmed = raw.trim();
+    if (trimmed.isEmpty) {
+      setState(() {
+        _remoteResults = null;
+        _searchingRemote = false;
+        _searchSeq++;
+      });
+      return;
+    }
+    _debounce = Timer(const Duration(milliseconds: 350), () => _runRemoteSearch(trimmed));
+  }
+
+  Future<void> _runRemoteSearch(String query) async {
+    final api = ref.read(apiClientProvider);
+    if (!api.isConfigured) return;
+    final seq = ++_searchSeq;
+    setState(() => _searchingRemote = true);
+    try {
+      final hits = await api.searchInstruments(query, limit: 20, hydrate: true);
+      if (!mounted || seq != _searchSeq) return;
+      final hydratedQuotes = hits.map((h) => h.quote).whereType<MarketQuote>().toList();
+      if (hydratedQuotes.isNotEmpty) {
+        ref.read(marketProvider.notifier).mergeQuotes(hydratedQuotes);
+      }
+      setState(() {
+        _remoteResults = hits;
+        _searchingRemote = false;
+      });
+    } catch (_) {
+      if (!mounted || seq != _searchSeq) return;
+      setState(() => _searchingRemote = false);
+    }
+  }
+
+  void _hydrateCurrentTab() {
+    final market = ref.read(marketProvider);
+    if (market.isDemo) return;
+    final universes = ref.read(universesProvider).value ?? const {};
+    final watch = ref.read(watchlistProvider);
+    List<String> target = const [];
+    switch (_tab) {
+      case _ScreenTab.nifty50:
+        target = universes['nifty50'] ?? const [];
+      case _ScreenTab.nifty100:
+        target = universes['nifty100'] ?? const [];
+      case _ScreenTab.watchlist:
+        target = watch;
+      default:
+        return;
+    }
+    final missing = target.where((s) => market.quotes[s]?.ltp == null).take(12).toList();
+    if (missing.isNotEmpty) {
+      ref.read(marketProvider.notifier).hydrateMissing(missing);
+    }
   }
 
   List<MarketQuote> _rows(
@@ -37,6 +107,14 @@ class _ScreenerScreenState extends ConsumerState<ScreenerScreen> {
     List<String> watch,
   ) {
     final quotes = market.quotes;
+    final q = _query.trim().toUpperCase();
+
+    if (q.isNotEmpty && _remoteResults != null) {
+      return _remoteResults!
+          .map((h) => quotes[h.symbol] ?? h.quote ?? MarketQuote(symbol: h.symbol))
+          .toList();
+    }
+
     List<MarketQuote> base;
     switch (_tab) {
       case _ScreenTab.nifty50:
@@ -51,17 +129,23 @@ class _ScreenerScreenState extends ConsumerState<ScreenerScreen> {
         base = watch.map((s) => quotes[s] ?? MarketQuote(symbol: s)).toList();
       case _ScreenTab.gainers:
         base = quotes.values
-            .where((q) => q.ltp != null && (q.changePct ?? 0) > 0)
+            .where((item) => item.ltp != null && (item.changePct ?? 0) > 0)
             .toList();
       case _ScreenTab.losers:
         base = quotes.values
-            .where((q) => q.ltp != null && (q.changePct ?? 0) < 0)
+            .where((item) => item.ltp != null && (item.changePct ?? 0) < 0)
             .toList();
       case _ScreenTab.active:
-        base = quotes.values.where((q) => q.ltp != null && q.volume != null).toList();
+        base = quotes.values.where((item) => item.ltp != null && item.volume != null).toList();
+      case _ScreenTab.all:
+        final allSyms = <String>{
+          ...?(universes['nifty100']),
+          ...?(universes['nifty50']),
+          ...quotes.keys,
+        };
+        base = allSyms.map((s) => quotes[s] ?? MarketQuote(symbol: s)).toList();
     }
 
-    final q = _query.trim().toUpperCase();
     if (q.isNotEmpty) {
       base = base.where((item) => item.symbol.contains(q)).toList();
     }
@@ -89,6 +173,7 @@ class _ScreenerScreenState extends ConsumerState<ScreenerScreen> {
     final universes = ref.watch(universesProvider).value ?? const {};
     final watch = ref.watch(watchlistProvider);
     final rows = _rows(market, universes, watch);
+    final pricedCount = rows.where((r) => r.ltp != null).length;
 
     return Scaffold(
       appBar: AppBar(
@@ -98,8 +183,8 @@ class _ScreenerScreenState extends ConsumerState<ScreenerScreen> {
             const Text('Discover'),
             Text(
               market.isDemo
-                  ? 'Demo sample · bundled NSE universes'
-                  : '${Fmt.ageLabel(market.asOf)} · delayed 1–3m',
+                  ? 'Demo sample · $pricedCount/${rows.length} priced'
+                  : '$pricedCount/${rows.length} priced · delayed 1–3m',
               style: context.tt.bodySmall?.copyWith(fontSize: 11),
             ),
           ],
@@ -111,9 +196,24 @@ class _ScreenerScreenState extends ConsumerState<ScreenerScreen> {
             icon: const Icon(Icons.sort_rounded),
           ),
           IconButton(
-            tooltip: 'Refresh quotes',
-            onPressed: market.loading ? null : () => ref.read(marketProvider.notifier).refresh(),
-            icon: const Icon(Icons.refresh_rounded),
+            tooltip: 'Refresh missing quotes',
+            onPressed: market.loading
+                ? null
+                : () {
+                    final missing = rows.where((r) => r.ltp == null).map((r) => r.symbol).take(12).toList();
+                    if (missing.isNotEmpty) {
+                      ref.read(marketProvider.notifier).hydrateMissing(missing);
+                    } else {
+                      ref.read(marketProvider.notifier).refresh();
+                    }
+                  },
+            icon: market.loading || _searchingRemote
+                ? const SizedBox(
+                    width: 18,
+                    height: 18,
+                    child: CircularProgressIndicator(strokeWidth: 2),
+                  )
+                : const Icon(Icons.refresh_rounded),
           ),
         ],
       ),
@@ -123,10 +223,10 @@ class _ScreenerScreenState extends ConsumerState<ScreenerScreen> {
             padding: const EdgeInsets.fromLTRB(16, 4, 16, 8),
             child: TextField(
               controller: _searchCtrl,
-              onChanged: (v) => setState(() => _query = v),
+              onChanged: _onSearchChanged,
               textInputAction: TextInputAction.search,
               decoration: InputDecoration(
-                hintText: 'Search symbol (e.g. RELIANCE, TCS)',
+                hintText: 'Search NSE symbol or name (e.g. zomato, icici)',
                 prefixIcon: const Icon(Icons.search_rounded, size: 20),
                 suffixIcon: _query.isEmpty
                     ? null
@@ -134,7 +234,7 @@ class _ScreenerScreenState extends ConsumerState<ScreenerScreen> {
                         tooltip: 'Clear search',
                         onPressed: () {
                           _searchCtrl.clear();
-                          setState(() => _query = '');
+                          _onSearchChanged('');
                         },
                         icon: const Icon(Icons.close_rounded, size: 18),
                       ),
@@ -153,19 +253,22 @@ class _ScreenerScreenState extends ConsumerState<ScreenerScreen> {
                     child: ChoiceChip(
                       label: Text(_tabLabel(t)),
                       selected: _tab == t,
-                      onSelected: (_) => setState(() {
-                        _tab = t;
-                        if (t == _ScreenTab.losers) {
-                          _sort = _SortKey.changePct;
-                          _desc = false;
-                        } else if (t == _ScreenTab.gainers) {
-                          _sort = _SortKey.changePct;
-                          _desc = true;
-                        } else if (t == _ScreenTab.active) {
-                          _sort = _SortKey.volume;
-                          _desc = true;
-                        }
-                      }),
+                      onSelected: (_) {
+                        setState(() {
+                          _tab = t;
+                          if (t == _ScreenTab.losers) {
+                            _sort = _SortKey.changePct;
+                            _desc = false;
+                          } else if (t == _ScreenTab.gainers) {
+                            _sort = _SortKey.changePct;
+                            _desc = true;
+                          } else if (t == _ScreenTab.active) {
+                            _sort = _SortKey.volume;
+                            _desc = true;
+                          }
+                        });
+                        _hydrateCurrentTab();
+                      },
                     ),
                   ),
               ],
@@ -183,8 +286,8 @@ class _ScreenerScreenState extends ConsumerState<ScreenerScreen> {
                             ? 'Watchlist is empty'
                             : 'No matching symbols',
                         subtitle: _tab == _ScreenTab.watchlist
-                            ? 'Bookmark any stock from Nifty 50/100 to track it here.'
-                            : 'Try another search term or refresh market quotes.',
+                            ? 'Bookmark any stock from Discover to track it here.'
+                            : 'Try another symbol or company name (e.g. RELIANCE, zomato, HAL).',
                       ),
                     ],
                   )
@@ -223,6 +326,7 @@ class _ScreenerScreenState extends ConsumerState<ScreenerScreen> {
         _ScreenTab.gainers => 'Gainers',
         _ScreenTab.losers => 'Losers',
         _ScreenTab.active => 'Active',
+        _ScreenTab.all => 'All',
       };
 
   void _pickSort(BuildContext context) {

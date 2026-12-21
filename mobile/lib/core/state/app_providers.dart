@@ -276,6 +276,47 @@ class MarketController extends Notifier<MarketState> {
     );
   }
 
+  final Set<String> _hydrating = {};
+
+  void mergeQuotes(List<MarketQuote> incoming, {String? asOf}) {
+    if (incoming.isEmpty) return;
+    final db = ref.read(localDbProvider);
+    final merged = Map<String, MarketQuote>.from(state.isDemo ? {} : state.quotes);
+    for (final q in incoming) {
+      if (q.symbol.isNotEmpty) merged[q.symbol] = q;
+    }
+    db.saveQuotes(incoming);
+    state = state.copyWith(
+      quotes: merged,
+      breadth: MarketBreadth.fromQuotes(merged.values.toList(), asOf: asOf ?? state.asOf, stale: false),
+      asOf: asOf ?? state.asOf,
+      isDemo: false,
+    );
+  }
+
+  /// Progressively hydrates missing quotes for visible symbols in bounded batches.
+  Future<void> hydrateMissing(List<String> symbols) async {
+    final api = ref.read(apiClientProvider);
+    if (!api.isConfigured || state.isDemo) return;
+    final missing = symbols
+        .map((s) => s.trim().toUpperCase())
+        .where((s) => s.isNotEmpty && state.quotes[s]?.ltp == null && !_hydrating.contains(s))
+        .take(12)
+        .toList();
+    if (missing.isEmpty) return;
+    _hydrating.addAll(missing);
+    try {
+      final res = await api.fetchV2Quotes(missing, hydrate: true);
+      if (res.quotes.isNotEmpty) {
+        mergeQuotes(res.quotes, asOf: res.asOf);
+      }
+    } catch (_) {
+      // Keep UI honest with missing placeholders on transient provider errors.
+    } finally {
+      _hydrating.removeAll(missing);
+    }
+  }
+
   Future<void> refresh() async {
     if (state.loading) return;
     final api = ref.read(apiClientProvider);

@@ -205,5 +205,46 @@ class ApiClient {
     );
   }
 
+  Future<({List<MarketQuote> quotes, List<String> missing, String? asOf, bool stale})>
+      fetchV2Quotes(List<String> symbols, {bool hydrate = true}) async {
+    final cleaned = symbols.map((e) => e.trim().toUpperCase()).where((e) => e.isNotEmpty).take(30).toList();
+    if (cleaned.isEmpty) return (quotes: const <MarketQuote>[], missing: const <String>[], asOf: null, stale: true);
+    final json = await _getJson(
+      'v2q_${cleaned.join(',')}',
+      '/api/v2/market/quotes',
+      {'symbols': cleaned.join(','), 'hydrate': hydrate.toString()},
+    );
+    final list = (json['quotes'] as List?) ?? const [];
+    final miss = (json['missing'] as List?) ?? const [];
+    return (
+      quotes: list.whereType<Map<String, dynamic>>().map(MarketQuote.fromJson).toList(),
+      missing: miss.map((e) => e.toString()).toList(),
+      asOf: json['as_of']?.toString(),
+      stale: json['stale'] != false,
+    );
+  }
+
+  Future<List<({String symbol, String name, MarketQuote? quote})>> searchInstruments(
+    String query, {
+    int limit = 20,
+    bool hydrate = true,
+  }) async {
+    final q = query.trim();
+    final json = await _getJson(
+      'v2s_${q.toUpperCase()}_$limit',
+      '/api/v2/market/search',
+      {'q': q, 'limit': limit.toString(), 'hydrate': hydrate.toString()},
+    );
+    final list = (json['items'] as List?) ?? const [];
+    return list.whereType<Map<String, dynamic>>().map((item) {
+      final rawQuote = item['quote'];
+      return (
+        symbol: (item['symbol'] ?? '').toString().toUpperCase(),
+        name: (item['name'] ?? item['symbol'] ?? '').toString(),
+        quote: rawQuote is Map<String, dynamic> ? MarketQuote.fromJson(rawQuote) : null,
+      );
+    }).toList();
+  }
+
   void dispose() {}
 }

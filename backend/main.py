@@ -55,6 +55,8 @@ _PUBLIC_ALLOWLIST = (
     "/api/market/quotes",
     "/api/market/breadth",
     "/api/market/tools",
+    "/api/v2/market/search",
+    "/api/v2/market/quotes",
     "/api/signals",
     "/api/assistant/ask",
     "/api/analyze",
@@ -377,6 +379,124 @@ def market_tools():
 def market_quotes(symbols: str | None = None):
     requested = [s.strip().upper() for s in symbols.split(",") if s.strip()] if symbols else None
     return market_cache.get_quotes(requested)
+
+
+_INSTRUMENT_ALIASES: dict[str, tuple[str, str]] = {
+    "ZOMATO": ("ETERNAL", "Eternal Ltd (formerly Zomato)"),
+    "RELIANCE": ("RELIANCE", "Reliance Industries Ltd"),
+    "TCS": ("TCS", "Tata Consultancy Services"),
+    "INFY": ("INFY", "Infosys Ltd"),
+    "HDFCBANK": ("HDFCBANK", "HDFC Bank Ltd"),
+    "HDFCLIFE": ("HDFCLIFE", "HDFC Life Insurance"),
+    "ICICIBANK": ("ICICIBANK", "ICICI Bank Ltd"),
+    "ICICIGI": ("ICICIGI", "ICICI Lombard General Insurance"),
+    "HINDUNILVR": ("HINDUNILVR", "Hindustan Unilever Ltd"),
+    "HCLTECH": ("HCLTECH", "HCL Technologies Ltd"),
+    "INDHOTEL": ("INDHOTEL", "Indian Hotels Company"),
+    "INDIGO": ("INDIGO", "InterGlobe Aviation (IndiGo)"),
+    "INDUSINDBK": ("INDUSINDBK", "IndusInd Bank Ltd"),
+    "JUBLFOOD": ("JUBLFOOD", "Jubilant FoodWorks Ltd"),
+    "KOTAKBANK": ("KOTAKBANK", "Kotak Mahindra Bank"),
+    "SBIN": ("SBIN", "State Bank of India"),
+    "BHARTIARTL": ("BHARTIARTL", "Bharti Airtel Ltd"),
+    "TATAMOTORS": ("TATAMOTORS", "Tata Motors Ltd"),
+    "TATASTEEL": ("TATASTEEL", "Tata Steel Ltd"),
+    "TATAPOWER": ("TATAPOWER", "Tata Power Company"),
+    "TATACONSUM": ("TATACONSUM", "Tata Consumer Products"),
+    "WIPRO": ("WIPRO", "Wipro Ltd"),
+    "ITC": ("ITC", "ITC Ltd"),
+    "LT": ("LT", "Larsen & Toubro Ltd"),
+    "HAL": ("HAL", "Hindustan Aeronautics Ltd"),
+    "DMART": ("DMART", "Avenue Supermarts (DMart)"),
+}
+
+
+def _instrument_catalog() -> dict[str, dict[str, Any]]:
+    catalog: dict[str, dict[str, Any]] = {}
+    for sym in set(load_universe("nifty50")) | set(load_universe("nifty100")) | set(market_cache.get_cached_symbols()):
+        s = sym.upper()
+        alias_entry = _INSTRUMENT_ALIASES.get(s)
+        catalog[s] = {
+            "symbol": s,
+            "name": alias_entry[1] if alias_entry and alias_entry[0] == s else s,
+            "exchange": "NSE",
+            "aliases": [k for k, (target, _) in _INSTRUMENT_ALIASES.items() if target == s and k != s],
+        }
+    for alias, (target, label) in _INSTRUMENT_ALIASES.items():
+        if target not in catalog:
+            catalog[target] = {
+                "symbol": target,
+                "name": label,
+                "exchange": "NSE",
+                "aliases": [alias] if alias != target else [],
+            }
+    return catalog
+
+
+@app.get("/api/v2/market/search")
+def v2_market_search(q: str = "", limit: int = 20, hydrate: bool = True):
+    query = q.strip().upper()
+    bounded = max(1, min(limit, 50))
+    catalog = _instrument_catalog()
+    ranked: list[tuple[int, dict[str, Any]]] = []
+    for sym, meta in catalog.items():
+        name_u = meta["name"].upper()
+        aliases_u = [a.upper() for a in meta.get("aliases", [])]
+        if not query:
+            ranked.append((3, meta))
+        elif sym == query:
+            ranked.append((0, meta))
+        elif sym.startswith(query):
+            ranked.append((1, meta))
+        elif any(query == a or query in a for a in aliases_u):
+            ranked.append((2, meta))
+        elif query in sym or query in name_u:
+            ranked.append((3, meta))
+    ranked.sort(key=lambda pair: (pair[0], pair[1]["symbol"]))
+    top = [meta for _, meta in ranked[:bounded]]
+    top_symbols = [m["symbol"] for m in top]
+
+    if hydrate and top_symbols:
+        try:
+            market_cache.hydrate_missing(top_symbols, max_fetch=8)
+        except Exception:
+            pass
+
+    quote_state = market_cache.get_quotes(top_symbols)
+    quote_map = {row["symbol"]: row for row in quote_state.get("quotes", [])}
+    items = [
+        {**meta, "quote": quote_map.get(meta["symbol"]), "available": quote_map.get(meta["symbol"]) is not None}
+        for meta in top
+    ]
+    return {
+        "query": q,
+        "count": len(items),
+        "available_count": sum(1 for i in items if i["available"]),
+        "items": items,
+        "as_of": quote_state.get("as_of"),
+        "delay": "NSE CM feed delayed 1–3 minutes",
+    }
+
+
+@app.get("/api/v2/market/quotes")
+def v2_market_quotes(symbols: str, hydrate: bool = True):
+    requested = list(dict.fromkeys(s.strip().upper() for s in symbols.split(",") if s.strip()))[:30]
+    if not requested:
+        raise HTTPException(400, "Provide at least one symbol.")
+    if hydrate:
+        try:
+            market_cache.hydrate_missing(requested, max_fetch=12)
+        except Exception:
+            pass
+    quote_state = market_cache.get_quotes(requested)
+    present = {row["symbol"] for row in quote_state.get("quotes", []) if row.get("ltp") is not None}
+    missing = [s for s in requested if s not in present]
+    return {
+        **quote_state,
+        "requested": len(requested),
+        "available": len(present),
+        "missing": missing,
+    }
 
 
 @app.get("/api/market/breadth")

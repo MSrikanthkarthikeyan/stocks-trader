@@ -1,6 +1,7 @@
 """NSE quote cache and bounded polling helpers."""
 from __future__ import annotations
 
+from concurrent.futures import ThreadPoolExecutor
 import threading
 import time
 from datetime import datetime, timezone
@@ -58,6 +59,8 @@ class MarketQuoteCache:
         self._last_error: str | None = None
         self._last_refresh = 0.0
         self._started = False
+        self._unavailable: dict[str, float] = {}
+        self._in_flight: set[str] = set()
 
     def set_universe(self, name: str, symbols: list[str]) -> None:
         with self._lock:
@@ -96,6 +99,76 @@ class MarketQuoteCache:
                     "as_of": self._last_success, "stale": self._stale(rows, time.time()),
                     "last_error": self._last_error}
 
+    def get_cached_symbols(self) -> list[str]:
+        with self._lock:
+            return sorted(self._quotes.keys())
+
+    def hydrate_missing(self, symbols: list[str], max_fetch: int = 12) -> list[dict[str, Any]]:
+        """Fetch missing or stale quotes for specific symbols using bounded concurrency."""
+        now_mono = time.monotonic()
+        now_wall = time.time()
+        to_fetch: list[str] = []
+        with self._lock:
+            for raw in symbols:
+                sym = raw.strip().upper()
+                if not sym or sym in self._in_flight:
+                    continue
+                if self._unavailable.get(sym, 0.0) > now_mono:
+                    continue
+                existing = self._quotes.get(sym)
+                if existing and not self._stale([existing], now_wall):
+                    continue
+                to_fetch.append(sym)
+                if len(to_fetch) >= max_fetch:
+                    break
+            if not to_fetch:
+                return []
+            self._in_flight.update(to_fetch)
+
+        try:
+            tools = nse.list_tools(LIVE_URL)
+            quote_tool = next((t for t in tools if t["name"] == "cm_get_stock_quote"), None)
+            if not quote_tool:
+                return []
+            props = quote_tool.get("inputSchema", {}).get("properties", {})
+            symbol_arg = next(iter(props), None)
+            if not symbol_arg:
+                return []
+
+            timestamp = datetime.now(timezone.utc).isoformat()
+            found: list[dict[str, Any]] = []
+            missing: list[str] = []
+
+            def _one(sym: str) -> tuple[str, list[dict[str, Any]]]:
+                try:
+                    raw_res = nse.call_tool(LIVE_URL, quote_tool["name"], {symbol_arg: sym})
+                    return sym, _extract_rows(raw_res)
+                except Exception:
+                    return sym, []
+
+            with ThreadPoolExecutor(max_workers=4) as pool:
+                for sym, rows in pool.map(_one, to_fetch):
+                    norm = [normalize_quote(r, timestamp) for r in rows if isinstance(r, dict)]
+                    match = next((q for q in norm if q["symbol"] == sym and q.get("ltp") is not None), None)
+                    if match:
+                        found.append(match)
+                    else:
+                        missing.append(sym)
+
+            with self._lock:
+                for q in found:
+                    self._quotes[q["symbol"]] = q
+                    self._unavailable.pop(q["symbol"], None)
+                exp = time.monotonic() + 300.0
+                for sym in missing:
+                    self._unavailable[sym] = exp
+                if found:
+                    self._last_success = timestamp
+            return found
+        finally:
+            with self._lock:
+                self._in_flight.difference_update(to_fetch)
+
     def refresh(self, symbols: list[str]) -> None:
         wanted = list(dict.fromkeys(s.strip().upper() for s in symbols if s.strip()))
         if not wanted:
@@ -120,13 +193,15 @@ class MarketQuoteCache:
             symbol_arg = next(iter(props), None)
             if symbol_arg:
                 existing = {str(r.get("symbol", "")).upper() for r in fetched}
-                priority = wanted[:40]
-                for symbol in priority:
-                    if symbol not in existing:
+                missing_wanted = [sym for sym in wanted if sym not in existing]
+                with ThreadPoolExecutor(max_workers=4) as pool:
+                    def _fetch_one(sym: str) -> list[dict[str, Any]]:
                         try:
-                            fetched.extend(_extract_rows(nse.call_tool(LIVE_URL, quote_tool["name"], {symbol_arg: symbol})))
+                            return _extract_rows(nse.call_tool(LIVE_URL, quote_tool["name"], {symbol_arg: sym}))
                         except Exception:
-                            continue
+                            return []
+                    for rows in pool.map(_fetch_one, missing_wanted):
+                        fetched.extend(rows)
         timestamp = datetime.now(timezone.utc).isoformat()
         normalized = [normalize_quote(row, timestamp) for row in fetched if isinstance(row, dict)]
         wanted_set = set(wanted)
