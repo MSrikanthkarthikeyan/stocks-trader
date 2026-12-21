@@ -136,10 +136,10 @@ class HomeScreen extends ConsumerWidget {
                   child: MetricTile(
                     label: 'Tracked breadth',
                     value: market.breadth != null && market.breadth!.tracked > 0
-                        ? '${market.breadth!.advances} / ${market.breadth!.declines}'
+                        ? '▲ ${market.breadth!.advances} / ▼ ${market.breadth!.declines}'
                         : '—',
                     footnote: market.breadth != null && market.breadth!.tracked > 0
-                        ? '${market.breadth!.tracked} cached symbols'
+                        ? 'adv / dec · ${market.breadth!.tracked} cached'
                         : 'Cache empty',
                   ),
                 ),

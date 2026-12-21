@@ -74,7 +74,7 @@ class OnboardingScreen extends ConsumerWidget {
                       row(
                         Icons.schedule_rounded,
                         'Delayed & honest market data',
-                        'Quotes from the optional backend are delayed 1–3 minutes. Stale, offline, and demo states are always labeled.',
+                        'Quotes from the optional backend are delayed 1\u20133\u00A0minutes. Stale, offline, and demo states are always labeled.',
                       ),
                       row(
                         Icons.shield_outlined,

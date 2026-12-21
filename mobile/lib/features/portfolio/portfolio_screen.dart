@@ -61,20 +61,24 @@ class PortfolioScreen extends ConsumerWidget {
               ),
               MetricTile(
                 label: 'Current value',
-                value: summary.isComplete
-                    ? Fmt.inr(summary.currentValue, masked: masked)
-                    : 'Partial',
+                value: summary.totalCount == 0
+                    ? '—'
+                    : summary.isComplete
+                        ? Fmt.inr(summary.currentValue, masked: masked)
+                        : 'Partial',
                 footnote: '${summary.pricedCount}/${summary.totalCount} priced',
               ),
               MetricTile(
                 label: 'Unrealized MTM',
-                value: summary.isComplete
-                    ? Fmt.signedInr(summary.mtm, masked: masked)
-                    : '—',
-                footnote: summary.isComplete
-                    ? 'Excludes taxes/charges'
-                    : 'Missing cached LTP',
-                valueColor: !summary.isComplete
+                value: summary.totalCount == 0 || !summary.isComplete
+                    ? '—'
+                    : Fmt.signedInr(summary.mtm, masked: masked),
+                footnote: summary.totalCount == 0
+                    ? 'Add a holding to track'
+                    : summary.isComplete
+                        ? 'Excludes taxes/charges'
+                        : 'Missing cached LTP',
+                valueColor: summary.totalCount == 0 || !summary.isComplete
                     ? tc.muted
                     : (summary.mtm ?? 0) >= 0
                         ? tc.gain
