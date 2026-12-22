@@ -577,6 +577,47 @@ _INSTRUMENT_ALIASES: dict[str, tuple[str, str]] = {
     "LT": ("LT", "Larsen & Toubro Ltd"),
     "HAL": ("HAL", "Hindustan Aeronautics Ltd"),
     "DMART": ("DMART", "Avenue Supermarts (DMart)"),
+    "YESBANK": ("YESBANK", "Yes Bank Ltd"),
+    "SUZLON": ("SUZLON", "Suzlon Energy Ltd"),
+    "IRFC": ("IRFC", "Indian Railway Finance Corp"),
+    "RVNL": ("RVNL", "Rail Vikas Nigam Ltd"),
+    "IREDA": ("IREDA", "Indian Renewable Energy Dev Agency"),
+    "IRCTC": ("IRCTC", "Indian Railway Catering & Tourism"),
+    "IDFCFIRSTB": ("IDFCFIRSTB", "IDFC First Bank Ltd"),
+    "FEDERALBNK": ("FEDERALBNK", "Federal Bank Ltd"),
+    "PNB": ("PNB", "Punjab National Bank"),
+    "UNIONBANK": ("UNIONBANK", "Union Bank of India"),
+    "BANKINDIA": ("BANKINDIA", "Bank of India"),
+    "IOB": ("IOB", "Indian Overseas Bank"),
+    "IDEA": ("IDEA", "Vodafone Idea Ltd"),
+    "VODAFONE": ("IDEA", "Vodafone Idea Ltd"),
+    "JIOFIN": ("JIOFIN", "Jio Financial Services Ltd"),
+    "PAYTM": ("PAYTM", "One97 Communications (Paytm)"),
+    "ONE97": ("PAYTM", "One97 Communications (Paytm)"),
+    "POLICYBZR": ("POLICYBZR", "PB Fintech (Policybazaar)"),
+    "NYKAA": ("NYKAA", "FSN E-Commerce (Nykaa)"),
+    "DELHIVERY": ("DELHIVERY", "Delhivery Ltd"),
+    "CDSL": ("CDSL", "Central Depository Services"),
+    "BSE": ("BSE", "BSE Ltd"),
+    "MCX": ("MCX", "Multi Commodity Exchange"),
+    "NHPC": ("NHPC", "NHPC Ltd"),
+    "SJVN": ("SJVN", "SJVN Ltd"),
+    "HUDCO": ("HUDCO", "Housing & Urban Dev Corp"),
+    "MAZDOCK": ("MAZDOCK", "Mazagon Dock Shipbuilders"),
+    "COCHINSHIP": ("COCHINSHIP", "Cochin Shipyard Ltd"),
+    "BDL": ("BDL", "Bharat Dynamics Ltd"),
+    "PFC": ("PFC", "Power Finance Corporation"),
+    "ADANIPOWER": ("ADANIPOWER", "Adani Power Ltd"),
+    "RPOWER": ("RPOWER", "Reliance Power Ltd"),
+    "DIXON": ("DIXON", "Dixon Technologies"),
+    "POLYCAB": ("POLYCAB", "Polycab India Ltd"),
+    "MUTHOOTFIN": ("MUTHOOTFIN", "Muthoot Finance Ltd"),
+    "RBLBANK": ("RBLBANK", "RBL Bank Ltd"),
+    "NMDC": ("NMDC", "NMDC Ltd"),
+    "VEDL": ("VEDL", "Vedanta Ltd"),
+    "HINDZINC": ("HINDZINC", "Hindustan Zinc Ltd"),
+    "NATIONALUM": ("NATIONALUM", "National Aluminium Co"),
+    "ZEEL": ("ZEEL", "Zee Entertainment Enterprises"),
 }
 
 
@@ -623,6 +664,12 @@ def v2_market_search(q: str = "", limit: int = 20, hydrate: bool = True):
             ranked.append((3, meta))
     ranked.sort(key=lambda pair: (pair[0], pair[1]["symbol"]))
     top = [meta for _, meta in ranked[:bounded]]
+    # If user typed a valid NSE symbol-shaped query not yet in the directory,
+    # include it as a direct lookup candidate so on-demand hydration can fetch it.
+    if query and 2 <= len(query) <= 20 and query.replace("&", "").replace("-", "").replace("_", "").replace(".", "").isalnum():
+        if not any(m["symbol"] == query for m in top):
+            top.insert(0, {"symbol": query, "name": query, "exchange": "NSE", "aliases": []})
+            top = top[:bounded]
     top_symbols = [m["symbol"] for m in top]
 
     if hydrate and top_symbols:

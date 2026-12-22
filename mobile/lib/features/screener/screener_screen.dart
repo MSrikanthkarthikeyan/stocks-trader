@@ -148,6 +148,9 @@ class _ScreenerScreenState extends ConsumerState<ScreenerScreen> {
 
     if (q.isNotEmpty) {
       base = base.where((item) => item.symbol.contains(q)).toList();
+      if (base.isEmpty && RegExp(r'^[A-Z0-9&._-]{2,20}$').hasMatch(q)) {
+        base = [quotes[q] ?? MarketQuote(symbol: q)];
+      }
     }
 
     base.sort((a, b) {

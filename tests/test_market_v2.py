@@ -39,6 +39,12 @@ class MarketV2DiscoveryTests(unittest.TestCase):
                 icici_syms = [item["symbol"] for item in r_icici.json()["items"]]
                 self.assertIn("ICICIBANK", icici_syms)
 
+                # Popular NSE equities beyond Nifty 50/100 (YESBANK, SUZLON, IRFC) + arbitrary symbol fallback
+                for sym in ("YESBANK", "SUZLON", "IRFC", "CUSTOMSYM"):
+                    res = client.get(f"/api/v2/market/search?q={sym}&hydrate=false")
+                    self.assertEqual(res.status_code, 200)
+                    self.assertEqual(res.json()["items"][0]["symbol"], sym)
+
                 # V2 quotes endpoint reports missing honestly without fabricating zeros
                 r_q = client.get("/api/v2/market/quotes?symbols=JUBLFOOD,INDIGO&hydrate=false")
                 self.assertEqual(r_q.status_code, 200)
