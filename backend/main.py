@@ -63,7 +63,7 @@ _PUBLIC_ALLOWLIST = (
     "/api/analyze",
     "/api/backtest",
 )
-_PUBLIC_ALLOW_PREFIXES = ("/api/market/universe/",)
+_PUBLIC_ALLOW_PREFIXES = ("/api/market/universe/", "/api/v2/market/instruments/")
 _AI_PATHS = {"/api/assistant/ask", "/api/market/refresh", "/api/signals/refresh", "/api/v2/portfolio/analyze"}
 
 
@@ -550,126 +550,39 @@ def market_quotes(symbols: str | None = None):
     return market_cache.get_quotes(requested)
 
 
-_INSTRUMENT_ALIASES: dict[str, tuple[str, str]] = {
-    "ZOMATO": ("ETERNAL", "Eternal Ltd (formerly Zomato)"),
-    "RELIANCE": ("RELIANCE", "Reliance Industries Ltd"),
-    "TCS": ("TCS", "Tata Consultancy Services"),
-    "INFY": ("INFY", "Infosys Ltd"),
-    "HDFCBANK": ("HDFCBANK", "HDFC Bank Ltd"),
-    "HDFCLIFE": ("HDFCLIFE", "HDFC Life Insurance"),
-    "ICICIBANK": ("ICICIBANK", "ICICI Bank Ltd"),
-    "ICICIGI": ("ICICIGI", "ICICI Lombard General Insurance"),
-    "HINDUNILVR": ("HINDUNILVR", "Hindustan Unilever Ltd"),
-    "HCLTECH": ("HCLTECH", "HCL Technologies Ltd"),
-    "INDHOTEL": ("INDHOTEL", "Indian Hotels Company"),
-    "INDIGO": ("INDIGO", "InterGlobe Aviation (IndiGo)"),
-    "INDUSINDBK": ("INDUSINDBK", "IndusInd Bank Ltd"),
-    "JUBLFOOD": ("JUBLFOOD", "Jubilant FoodWorks Ltd"),
-    "KOTAKBANK": ("KOTAKBANK", "Kotak Mahindra Bank"),
-    "SBIN": ("SBIN", "State Bank of India"),
-    "BHARTIARTL": ("BHARTIARTL", "Bharti Airtel Ltd"),
-    "TATAMOTORS": ("TATAMOTORS", "Tata Motors Ltd"),
-    "TATASTEEL": ("TATASTEEL", "Tata Steel Ltd"),
-    "TATAPOWER": ("TATAPOWER", "Tata Power Company"),
-    "TATACONSUM": ("TATACONSUM", "Tata Consumer Products"),
-    "WIPRO": ("WIPRO", "Wipro Ltd"),
-    "ITC": ("ITC", "ITC Ltd"),
-    "LT": ("LT", "Larsen & Toubro Ltd"),
-    "HAL": ("HAL", "Hindustan Aeronautics Ltd"),
-    "DMART": ("DMART", "Avenue Supermarts (DMart)"),
-    "YESBANK": ("YESBANK", "Yes Bank Ltd"),
-    "SUZLON": ("SUZLON", "Suzlon Energy Ltd"),
-    "IRFC": ("IRFC", "Indian Railway Finance Corp"),
-    "RVNL": ("RVNL", "Rail Vikas Nigam Ltd"),
-    "IREDA": ("IREDA", "Indian Renewable Energy Dev Agency"),
-    "IRCTC": ("IRCTC", "Indian Railway Catering & Tourism"),
-    "IDFCFIRSTB": ("IDFCFIRSTB", "IDFC First Bank Ltd"),
-    "FEDERALBNK": ("FEDERALBNK", "Federal Bank Ltd"),
-    "PNB": ("PNB", "Punjab National Bank"),
-    "UNIONBANK": ("UNIONBANK", "Union Bank of India"),
-    "BANKINDIA": ("BANKINDIA", "Bank of India"),
-    "IOB": ("IOB", "Indian Overseas Bank"),
-    "IDEA": ("IDEA", "Vodafone Idea Ltd"),
-    "VODAFONE": ("IDEA", "Vodafone Idea Ltd"),
-    "JIOFIN": ("JIOFIN", "Jio Financial Services Ltd"),
-    "PAYTM": ("PAYTM", "One97 Communications (Paytm)"),
-    "ONE97": ("PAYTM", "One97 Communications (Paytm)"),
-    "POLICYBZR": ("POLICYBZR", "PB Fintech (Policybazaar)"),
-    "NYKAA": ("NYKAA", "FSN E-Commerce (Nykaa)"),
-    "DELHIVERY": ("DELHIVERY", "Delhivery Ltd"),
-    "CDSL": ("CDSL", "Central Depository Services"),
-    "BSE": ("BSE", "BSE Ltd"),
-    "MCX": ("MCX", "Multi Commodity Exchange"),
-    "NHPC": ("NHPC", "NHPC Ltd"),
-    "SJVN": ("SJVN", "SJVN Ltd"),
-    "HUDCO": ("HUDCO", "Housing & Urban Dev Corp"),
-    "MAZDOCK": ("MAZDOCK", "Mazagon Dock Shipbuilders"),
-    "COCHINSHIP": ("COCHINSHIP", "Cochin Shipyard Ltd"),
-    "BDL": ("BDL", "Bharat Dynamics Ltd"),
-    "PFC": ("PFC", "Power Finance Corporation"),
-    "ADANIPOWER": ("ADANIPOWER", "Adani Power Ltd"),
-    "RPOWER": ("RPOWER", "Reliance Power Ltd"),
-    "DIXON": ("DIXON", "Dixon Technologies"),
-    "POLYCAB": ("POLYCAB", "Polycab India Ltd"),
-    "MUTHOOTFIN": ("MUTHOOTFIN", "Muthoot Finance Ltd"),
-    "RBLBANK": ("RBLBANK", "RBL Bank Ltd"),
-    "NMDC": ("NMDC", "NMDC Ltd"),
-    "VEDL": ("VEDL", "Vedanta Ltd"),
-    "HINDZINC": ("HINDZINC", "Hindustan Zinc Ltd"),
-    "NATIONALUM": ("NATIONALUM", "National Aluminium Co"),
-    "ZEEL": ("ZEEL", "Zee Entertainment Enterprises"),
-}
+from backend.instruments import registry as instrument_registry
 
 
 def _instrument_catalog() -> dict[str, dict[str, Any]]:
-    catalog: dict[str, dict[str, Any]] = {}
-    for sym in set(load_universe("nifty50")) | set(load_universe("nifty100")) | set(market_cache.get_cached_symbols()):
-        s = sym.upper()
-        alias_entry = _INSTRUMENT_ALIASES.get(s)
-        catalog[s] = {
-            "symbol": s,
-            "name": alias_entry[1] if alias_entry and alias_entry[0] == s else s,
-            "exchange": "NSE",
-            "aliases": [k for k, (target, _) in _INSTRUMENT_ALIASES.items() if target == s and k != s],
-        }
-    for alias, (target, label) in _INSTRUMENT_ALIASES.items():
-        if target not in catalog:
-            catalog[target] = {
-                "symbol": target,
-                "name": label,
-                "exchange": "NSE",
-                "aliases": [alias] if alias != target else [],
-            }
-    return catalog
+    return instrument_registry.get_all()
+
+
+@app.get("/api/v2/market/instruments/{symbol}")
+def v2_market_instrument(symbol: str, hydrate: bool = True):
+    meta = instrument_registry.lookup(symbol)
+    if meta is None:
+        raise HTTPException(404, f"Unknown NSE instrument: {symbol.strip().upper()}")
+    sym = meta["symbol"]
+    if hydrate:
+        try:
+            market_cache.hydrate_missing([sym], max_fetch=1)
+        except Exception:
+            pass
+    quote_state = market_cache.get_quotes([sym])
+    quote = next((q for q in quote_state.get("quotes", []) if q.get("symbol") == sym), None)
+    return {
+        **meta,
+        "quote": quote,
+        "available": quote is not None,
+        "as_of": quote_state.get("as_of"),
+        "registry": instrument_registry.status(),
+    }
 
 
 @app.get("/api/v2/market/search")
 def v2_market_search(q: str = "", limit: int = 20, hydrate: bool = True):
-    query = q.strip().upper()
     bounded = max(1, min(limit, 50))
-    catalog = _instrument_catalog()
-    ranked: list[tuple[int, dict[str, Any]]] = []
-    for sym, meta in catalog.items():
-        name_u = meta["name"].upper()
-        aliases_u = [a.upper() for a in meta.get("aliases", [])]
-        if not query:
-            ranked.append((3, meta))
-        elif sym == query:
-            ranked.append((0, meta))
-        elif sym.startswith(query):
-            ranked.append((1, meta))
-        elif any(query == a or query in a for a in aliases_u):
-            ranked.append((2, meta))
-        elif query in sym or query in name_u:
-            ranked.append((3, meta))
-    ranked.sort(key=lambda pair: (pair[0], pair[1]["symbol"]))
-    top = [meta for _, meta in ranked[:bounded]]
-    # If user typed a valid NSE symbol-shaped query not yet in the directory,
-    # include it as a direct lookup candidate so on-demand hydration can fetch it.
-    if query and 2 <= len(query) <= 20 and query.replace("&", "").replace("-", "").replace("_", "").replace(".", "").isalnum():
-        if not any(m["symbol"] == query for m in top):
-            top.insert(0, {"symbol": query, "name": query, "exchange": "NSE", "aliases": []})
-            top = top[:bounded]
+    top = instrument_registry.search(q, limit=bounded)
     top_symbols = [m["symbol"] for m in top]
 
     if hydrate and top_symbols:
@@ -678,16 +591,20 @@ def v2_market_search(q: str = "", limit: int = 20, hydrate: bool = True):
         except Exception:
             pass
 
-    quote_state = market_cache.get_quotes(top_symbols)
+    quote_state = market_cache.get_quotes(top_symbols) if top_symbols else {"quotes": [], "as_of": None}
     quote_map = {row["symbol"]: row for row in quote_state.get("quotes", [])}
     items = [
         {**meta, "quote": quote_map.get(meta["symbol"]), "available": quote_map.get(meta["symbol"]) is not None}
         for meta in top
     ]
+    reg_status = instrument_registry.status()
     return {
         "query": q,
         "count": len(items),
         "available_count": sum(1 for i in items if i["available"]),
+        "registry_count": reg_status["indexed_count"],
+        "registry_as_of": reg_status["as_of"],
+        "registry_source": reg_status["source"],
         "items": items,
         "as_of": quote_state.get("as_of"),
         "delay": "NSE CM feed delayed 1–3 minutes",
