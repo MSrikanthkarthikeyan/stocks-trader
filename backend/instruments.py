@@ -88,7 +88,9 @@ class InstrumentRegistry:
                 "count": len(items),
                 "items": items,
             }
-            self._snapshot_path.write_text(json.dumps(payload, separators=(",", ":")), encoding="utf-8")
+            tmp_path = self._snapshot_path.with_suffix(".json.tmp")
+            tmp_path.write_text(json.dumps(payload, separators=(",", ":")), encoding="utf-8")
+            tmp_path.replace(self._snapshot_path)
         except Exception:
             pass
 
